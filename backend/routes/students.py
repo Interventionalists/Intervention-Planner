@@ -7,8 +7,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from auth.security import (
     OWNER_COLUMN_BY_ROLE,
     get_current_user,
+    require_admin,
     require_self_or_admin,
     require_student_access,
+    user_school,
 )
 from database.supabase_client import (
     assign_student_to_interventionist,
@@ -19,6 +21,7 @@ from database.supabase_client import (
     fetch_assigned_students,
     fetch_interventionists,
     fetch_state_test_scores,
+    fetch_state_test_score_student,
     fetch_student_name,
     fetch_student_goals as get_student_goals_record,
     fetch_students,
@@ -51,9 +54,19 @@ class StudentAssignmentRequest(BaseModel):
 
 
 class StudentProfileUpdateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     requester_id: UUID
     interventionist: UUID | None = None
     group_number: int | None = Field(default=None, ge=1)
+    first_name: str | None = Field(default=None, min_length=1, max_length=100)
+    last_name: str | None = Field(default=None, min_length=1, max_length=100)
+    parent_name: str | None = Field(default=None, max_length=200)
+
+
+class StudentInterventionStatusRequest(BaseModel):
+    requester_id: UUID
+    needs_interventions: bool
 
 
 class StudentGoalsRequest(BaseModel):
@@ -95,7 +108,14 @@ class StateTestScoreUpdateRequest(BaseModel):
 def get_all_students(user: dict = Depends(get_current_user)):
     try:
         school_id = fetch_user_school_by_public_id(user["public_id"])
-        students = [] if school_id is None else fetch_students(school_id)
+        students = (
+            []
+            if school_id is None
+            else fetch_students(
+                school_id,
+                needs_interventions_only=user.get("role") == "interventionist",
+            )
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
     return {"students": students}
@@ -131,13 +151,17 @@ def get_students(interventionist_id: UUID, user: dict = Depends(get_current_user
 def get_unassigned_students(requester_id: UUID, user: dict = Depends(get_current_user)):
     require_self_or_admin(user, requester_id)
     try:
-        school_id = fetch_user_school_by_public_id(str(requester_id))
+        requester = fetch_user_role_and_school_by_public_id(str(requester_id))
+        school_id = requester.get("school") if requester else None
         if school_id is None:
             raise HTTPException(
                 status_code=403,
                 detail="The signed-in user does not have a school assigned.",
             )
-        students = fetch_unassigned_students(school_id)
+        students = fetch_unassigned_students(
+            school_id,
+            needs_interventions_only=True,
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -177,6 +201,43 @@ def assign_student(
     return {"student": student}
 
 
+@router.patch("/students-needs-interventions/{student_id}")
+def update_student_intervention_status(
+    student_id: int,
+    payload: StudentInterventionStatusRequest,
+    user: dict = Depends(get_current_user),
+):
+    if user.get("role") not in {"teacher", "admin"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Only teachers and administrators can change intervention status.",
+        )
+    require_self_or_admin(user, payload.requester_id)
+    if user["role"] == "teacher":
+        require_student_access(user, student_id)
+
+    try:
+        school_id = fetch_user_school_by_public_id(user["public_id"])
+        if school_id is None:
+            raise HTTPException(
+                status_code=403,
+                detail="The signed-in user does not have a school assigned.",
+            )
+        student = update_student_profile(
+            student_id,
+            school_id,
+            {"needs_interventions": payload.needs_interventions},
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+    if student is None:
+        raise HTTPException(status_code=404, detail="Student not found.")
+    return {"student": student}
+
+
 @router.patch("/students-profile/{student_id}")
 def update_student(
     student_id: int,
@@ -193,10 +254,17 @@ def update_student(
             status_code=422,
             detail="Provide an interventionist or group number to update.",
         )
+    if user["role"] != "admin" and set(updates) & {
+        "first_name",
+        "last_name",
+        "parent_name",
+    }:
+        raise HTTPException(status_code=403, detail="Admin access required")
     if "interventionist" in updates and updates["interventionist"] is None:
         updates["group_number"] = None
 
     try:
+        require_student_access(user, student_id)
         school_id = fetch_user_school_by_public_id(str(payload.requester_id))
         if school_id is None:
             raise HTTPException(
@@ -237,6 +305,7 @@ def get_state_test_scores(
         raise HTTPException(status_code=403, detail="Not authorized to view state test scores.")
 
     try:
+        require_student_access(user, student_id)
         school_id = (
             None
             if user["role"] == "admin"
@@ -300,6 +369,7 @@ def add_state_test_score(
                 detail="MCA scores must be from 200 to 1300.",
             )
     try:
+        require_student_access(user, payload.student)
         school_id = (
             None
             if user["role"] == "admin"
@@ -364,6 +434,10 @@ def edit_state_test_score(
         )
 
     try:
+        student_id = fetch_state_test_score_student(score_id)
+        if student_id is None:
+            raise HTTPException(status_code=404, detail="State test score not found.")
+        require_student_access(user, student_id)
         school_id = (
             None
             if user["role"] == "admin"
@@ -403,6 +477,10 @@ def remove_state_test_score(
         )
 
     try:
+        student_id = fetch_state_test_score_student(score_id)
+        if student_id is None:
+            raise HTTPException(status_code=404, detail="State test score not found.")
+        require_student_access(user, student_id)
         school_id = (
             None
             if user["role"] == "admin"
@@ -425,22 +503,56 @@ def remove_state_test_score(
 
 
 @router.get("/students-fetchName/{student_id}")
-def get_student_name(student_id: str):
+def get_student_name(
+    student_id: int,
+    user: dict = Depends(get_current_user),
+):
+    require_student_access(user, student_id)
     try:
         student_name = fetch_student_name(student_id)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
     return {"student_name": student_name}
 
-#insert a new student into the database
+#insert a new student into the database. Admin only, and always into the
+#admin's own school; the assigned teacher/interventionist must work there too.
 @router.post("/students-insert", status_code=status.HTTP_201_CREATED)
-def insert_student(payload: StudentCreateRequest):
+def insert_student(payload: StudentCreateRequest, user: dict = Depends(require_admin)):
+    school_id = user_school(user)
+    if school_id is None:
+        raise HTTPException(
+            status_code=403,
+            detail="The signed-in user does not have a school assigned.",
+        )
+    if payload.school is not None and str(payload.school) != str(school_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Students can only be created in your school.",
+        )
+    for owner_role, owner_id in (
+        ("teacher", payload.teacher),
+        ("interventionist", payload.interventionist),
+    ):
+        if owner_id is None:
+            continue
+        owner = fetch_user_role_and_school_by_public_id(str(owner_id))
+        if (
+            owner is None
+            or owner.get("role") != owner_role
+            or str(owner.get("school")) != str(school_id)
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail=f"The {owner_role} must belong to your school.",
+            )
+    student_data = payload.model_dump(mode="json", exclude_none=True)
+    student_data["school"] = school_id
     try:
-        student = create_student(**payload.model_dump(mode="json", exclude_none=True))
+        student = create_student(**student_data)
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Unable to create student: {e}",
+            detail="Unable to create student.",
         ) from e
     return {"student": student}
 
