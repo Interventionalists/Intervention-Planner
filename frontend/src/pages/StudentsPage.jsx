@@ -9,10 +9,20 @@ const API_BASE_URL = (
   import.meta.env.VITE_API_URL || "http://localhost:8000"
 ).replace(/\/+$/, "");
 
+function getDisplayName(value) {
+  if (typeof value !== "string") return "";
+  const name = value.trim();
+  return /^[\da-f]{8}-([\da-f]{4}-){3}[\da-f]{12}$/i.test(name)
+    ? ""
+    : name;
+}
+
 function formatStudent(record) {
   const name =
-    record.name ||
-    [record.first_name, record.last_name].filter(Boolean).join(" ") ||
+    getDisplayName(record.name) ||
+    [getDisplayName(record.first_name), getDisplayName(record.last_name)]
+      .filter(Boolean)
+      .join(" ") ||
     "Unnamed student";
   const groupNames = Array.isArray(record.group_names)
     ? record.group_names.filter(
@@ -24,13 +34,12 @@ function formatStudent(record) {
     ...record,
     name,
     grade: record.grade ?? record.grade_level ?? "—",
-    teacher: record.teacher_name ?? record.teacher ?? "—",
+    teacher: getDisplayName(record.teacher_name) || "—",
     group_names: groupNames,
     group: groupNames.join(", ") || "—",
     interventionTeacher:
-      record.intervention_teacher_name ??
-      record.interventionist_name ??
-      record.interventionist ??
+      getDisplayName(record.intervention_teacher_name) ||
+      getDisplayName(record.interventionist_name) ||
       "—",
     avatar:
       record.avatar ||

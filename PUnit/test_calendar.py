@@ -132,7 +132,7 @@ def test_calendar_availability_returns_busy_times_for_all_school_invitees(
     monkeypatch.setattr(
         calendar,
         "fetch_calendar_invitees",
-        lambda _school_id: {
+        lambda _school_id, **_kwargs: {
             "users": [
                 {"public_id": invitee_id},
                 {"public_id": second_invitee_id},
@@ -150,6 +150,7 @@ def test_calendar_availability_returns_busy_times_for_all_school_invitees(
         attendee_student_id=None,
         attendee_user_ids=None,
         attendee_student_ids=None,
+        allowed_student_ids=None,
     ):
         requested.update(
             school_id=school_id,
@@ -160,17 +161,18 @@ def test_calendar_availability_returns_busy_times_for_all_school_invitees(
             attendee_student_id=attendee_student_id,
             attendee_user_ids=attendee_user_ids,
             attendee_student_ids=attendee_student_ids,
+            allowed_student_ids=allowed_student_ids,
         )
         return [
             {
                 "id": 1,
                 "title": "Private event",
                 "organizer": invitee_id,
+                "regarding_student": 42,
                 "starts_at": "2026-11-09T09:00:00-06:00",
                 "ends_at": "2026-11-09T09:30:00-06:00",
                 "participants": [
                     {"user_id": second_invitee_id, "student_id": None},
-                    {"user_id": None, "student_id": 42},
                 ],
             }
         ]
@@ -223,7 +225,7 @@ def test_calendar_availability_rejects_non_school_invitee(client, monkeypatch):
     monkeypatch.setattr(
         calendar,
         "fetch_calendar_invitees",
-        lambda _school_id: {"users": [], "students": []},
+        lambda _school_id, **_kwargs: {"users": [], "students": []},
     )
     monkeypatch.setattr(
         calendar,
@@ -897,6 +899,16 @@ def test_fetch_calendar_events_resolves_school_participants(monkeypatch):
                 "starts_at": "2026-11-04T12:00:00-06:00",
                 "ends_at": "2026-11-04T12:30:00-06:00",
             },
+            {
+                "id": 13,
+                "public_id": "student-session",
+                "school": 7,
+                "event_type": "intervention_session",
+                "organizer": "user-456",
+                "regarding_student": 44,
+                "starts_at": "2026-11-04T13:00:00-06:00",
+                "ends_at": "2026-11-04T13:30:00-06:00",
+            },
         ],
         "event_participants": [
             {"event_id": 9, "user_id": "user-456", "student_id": None, "attendance": "yes"},
@@ -914,6 +926,7 @@ def test_fetch_calendar_events_resolves_school_participants(monkeypatch):
         ],
         "students": [
             {"id": 42, "first_name": "Sam", "last_name": "Student", "school": 7},
+            {"id": 44, "first_name": "Jordan", "last_name": "Student", "school": 7},
             {"id": 43, "first_name": "Other", "last_name": "Student", "school": 8},
         ],
     }
@@ -1028,6 +1041,15 @@ def test_fetch_calendar_events_resolves_school_participants(monkeypatch):
     }
     assert result[0]["series_starts_at"] == "2026-11-04T09:00:00-06:00"
     assert result[0]["series_ends_at"] == "2026-11-04T09:30:00-06:00"
+    student_sessions = supabase_client.fetch_calendar_events(
+        7,
+        "2026-11-02T00:00:00-06:00",
+        "2026-11-09T00:00:00-06:00",
+        "user-123",
+        attendee_student_ids={44},
+    )
+    assert [event["id"] for event in student_sessions] == [13]
+    assert student_sessions[0]["regarding_student"] == 44
     next_occurrences = supabase_client.fetch_calendar_events(
         7,
         "2026-11-09T00:00:00-06:00",

@@ -399,6 +399,31 @@ function PlannerApp({ onLogout, onUserUpdated, user }) {
               groupToSchedule={groupToSchedule}
               onGroupScheduleHandled={clearGroupToSchedule}
             />
+          ) : page === "users" && user?.role === "admin" ? (
+            <UsersPage
+              role={user.role}
+              signedInUser={user}
+              onUserUpdated={onUserUpdated}
+            />
+          ) : page === "settings" ? (
+            <SettingsPage
+              theme={theme}
+              savedTheme={savedTheme}
+              hasSavedTheme={hasSavedTheme}
+              setTheme={updateTheme}
+              onSaveTheme={saveTheme}
+              schoolLogo={schoolLogo}
+              onSaveLogo={saveSchoolLogo}
+              canManageTheme={user?.role === "admin"}
+              loadError={themeLoadError}
+            />
+          ) : page === "account" ? (
+            <AccountPage
+              user={user}
+              name={userName}
+              initials={userInitials}
+              onUserUpdated={onUserUpdated}
+            />
           ) : studentsLoading ? (
             <div className="data-state" role="status">Loading students...</div>
           ) : studentsError ? (
@@ -442,34 +467,6 @@ function PlannerApp({ onLogout, onUserUpdated, user }) {
                   userId={user?.public_id}
                   role={user?.role}
                   onSelect={openStudentProfile}
-                />
-              )}
-              {page === "users" && user?.role === "admin" && (
-                <UsersPage
-                  role={user.role}
-                  signedInUser={user}
-                  onUserUpdated={onUserUpdated}
-                />
-              )}
-              {page === "settings" && (
-                <SettingsPage
-                  theme={theme}
-                  savedTheme={savedTheme}
-                  hasSavedTheme={hasSavedTheme}
-                  setTheme={updateTheme}
-                  onSaveTheme={saveTheme}
-                  schoolLogo={schoolLogo}
-                  onSaveLogo={saveSchoolLogo}
-                  canManageTheme={user?.role === "admin"}
-                  loadError={themeLoadError}
-                />
-              )}
-              {page === "account" && (
-                <AccountPage
-                  user={user}
-                  name={userName}
-                  initials={userInitials}
-                  onUserUpdated={onUserUpdated}
                 />
               )}
             </>

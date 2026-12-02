@@ -202,6 +202,8 @@ def get_calendar_availability(
                 for participant in event.get("participants", [])
                 if participant.get("student_id") is not None
             }
+            if event.get("regarding_student") is not None:
+                event_student_ids.add(event["regarding_student"])
             for busy_user_id in event_user_ids & target_user_ids:
                 busy.append({
                     "event_id": event["id"],
