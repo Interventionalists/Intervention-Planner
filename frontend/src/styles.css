@@ -1811,9 +1811,70 @@ nav { display: grid; gap: 6px; }
 .grade-points-save-all:hover { filter: brightness(1.12); }
 .grade-points-save-all:disabled { opacity: .55; cursor: default; }
 
+.grade-class-assignment-sheet { width: min(100%, 680px); }
+.grade-class-assignment-sheet form { display: grid; gap: 14px; }
+.grade-class-assignment-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.grade-class-assignment-fields label {
+  display: grid;
+  gap: 5px;
+  color: #475467;
+  font-size: 11px;
+  font-weight: 600;
+}
+.grade-class-assignment-fields input,
+.grade-class-assignment-fields select {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 9px;
+  border: 1px solid #d9dfe5;
+  border-radius: 5px;
+  color: #171717;
+  background: white;
+  font: inherit;
+  font-weight: 400;
+}
+.grade-class-assignment-fields input:focus {
+  border-color: var(--secondary);
+  outline: 2px solid color-mix(in srgb, var(--secondary) 20%, transparent);
+}
+.grade-class-assignment-fields label:last-child { grid-column: 1 / -1; }
+.grade-class-assignment-table {
+  min-width: 0;
+  table-layout: fixed;
+}
+.grade-class-assignment-table th:first-child,
+.grade-class-assignment-table td:first-child { width: 56%; }
+.grade-class-assignment-table th:nth-child(2),
+.grade-class-assignment-table td:nth-child(2) { width: 22%; }
+.grade-class-assignment-table th:last-child,
+.grade-class-assignment-table td:last-child {
+  width: 22%;
+  text-align: center;
+}
+.grade-class-assignment-table td:first-child {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.grade-class-assignment-table input {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+}
+.grade-class-assignment-saved {
+  margin: 0;
+  color: #18794e;
+  font-size: 12px;
+}
+
 @media (max-width: 600px) {
   .grade-points-modal-backdrop { padding: 10px; }
   .grade-points-sheet { max-height: 92vh; padding: 14px; }
+  .grade-class-assignment-fields { grid-template-columns: 1fr; }
+  .grade-class-assignment-fields label:last-child { grid-column: auto; }
   .session-planner { padding: 16px; }
   .session-notes-layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .session-notes-context { align-items: flex-start; }
@@ -2070,9 +2131,81 @@ nav { display: grid; gap: 6px; }
 .groups-delete-confirm-button { border: 1px solid #b42318; border-radius: 8px; background: #b42318; color: #fff; cursor: pointer; }
 .groups-delete-confirm-button:hover:not(:disabled) { border-color: #912018; background: #912018; }
 .groups-delete-confirm-button:disabled { cursor: not-allowed; opacity: .6; }
+.intervention-removal-confirm-backdrop { z-index: 80; }
+.intervention-removal-confirm-modal { width: min(100%, 480px); gap: 18px; }
+.intervention-removal-confirm-header { display: flex; align-items: center; gap: 13px; }
+.intervention-removal-confirm-header > div { flex: 1; min-width: 0; }
+.intervention-removal-confirm-header h2 {
+  margin: 4px 0 0;
+  color: #202a3a;
+  font-size: 20px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.intervention-removal-confirm-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 42px;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: #fef3f2;
+  color: #b42318;
+}
+.intervention-removal-confirm-description {
+  margin: 0;
+  color: #475467;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.intervention-removal-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+  padding-top: 3px;
+}
+.intervention-removal-confirm-actions .ghost-button,
+.intervention-removal-confirm-button {
+  min-height: 40px;
+  padding: 0 14px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.intervention-removal-confirm-button {
+  border: 1px solid #b42318;
+  border-radius: 8px;
+  background: #b42318;
+  color: #fff;
+  cursor: pointer;
+}
+.intervention-removal-confirm-button:hover:not(:disabled) {
+  border-color: #912018;
+  background: #912018;
+}
+.intervention-removal-confirm-button:disabled { cursor: not-allowed; opacity: .6; }
 
 .student-list-section { margin-bottom: 28px; }
 .student-list-section > h2 { margin: 0 0 12px; font-size: 18px; }
+.student-list-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.student-list-heading h2 { margin: 0; font-size: 18px; }
+.student-class-assignment-button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.student-class-assignment-button:hover { filter: brightness(.92); }
 .user-list { display: grid; gap: 10px; }
 .user-row {
   display: grid;
@@ -2292,8 +2425,34 @@ nav { display: grid; gap: 6px; }
   font-size: 12px;
   text-align: center;
 }
+.table-head-with-status,
+.student-row-with-status {
+  grid-template-columns: minmax(140px, 1.8fr) minmax(45px, .55fr) minmax(90px, 1fr) minmax(60px, .6fr) minmax(90px, .9fr) minmax(125px, 1fr);
+  min-width: 0;
+}
+.student-row-with-status { cursor: default; }
+.student-row-profile {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.student-row-profile:focus-visible {
+  outline: 2px solid var(--secondary);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+.student-row-status { justify-self: center; white-space: nowrap; }
+.student-row-status-error {
+  grid-column: 1 / -1;
+  color: #c03936;
+  text-align: left;
+}
 
-.table-head { min-width: 850px; }
+.table-head:not(.table-head-with-status) { min-width: 850px; }
 
 .table-head {
   color: #758095;
@@ -2727,6 +2886,11 @@ nav { display: grid; gap: 6px; }
     padding-right: 16px;
     padding-left: 16px;
   }
+  .table-head-with-status,
+  .student-row-with-status {
+    min-width: 0;
+    grid-template-columns: minmax(140px, 1.8fr) minmax(45px, .55fr) minmax(90px, 1fr) minmax(60px, .6fr) minmax(90px, .9fr) minmax(125px, 1fr);
+  }
 }
 
 @media (max-width: 900px) {
@@ -2737,6 +2901,10 @@ nav { display: grid; gap: 6px; }
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px 14px;
     padding: 16px 18px;
+  }
+  .student-row-with-status {
+    min-width: 0;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .student-name-cell {
     grid-column: 1 / -1;
@@ -2768,6 +2936,16 @@ nav { display: grid; gap: 6px; }
     text-align: center;
   }
   .student-row > span:nth-child(5)::before { content: "Lowest:"; color: #8791a1; font-weight: 500; }
+  .student-row-with-status .student-row-status {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+  .student-row-with-status .student-row-status::before {
+    content: "Needs interventions:";
+    color: #8791a1;
+    font-weight: 500;
+  }
+  .student-row-status-error { grid-column: 1 / -1; }
   .lowest-grade-cell strong { font-size: 10px; }
   .lowest-grade-cell small { font-size: 10px; }
 }
