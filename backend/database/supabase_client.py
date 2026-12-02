@@ -1,6 +1,7 @@
 from datetime import date, datetime, timedelta, timezone
 import math
 import os
+from uuid import uuid4
 
 import bcrypt
 import httpx
@@ -1698,6 +1699,236 @@ def delete_calendar_event(
     response = query.select("public_id").execute()
     return bool(response.data)
 
+
+
+############################## NOTIFICATION FUNCTIONS ##################################
+
+NOTIFICATION_COLUMNS = "id, public_id, user_id, school, type, event_id, actor, created_at, read_at"
+MEETING_INVITE = "meeting_invite"
+
+
+def create_meeting_invite_notifications(
+    event: dict,
+    user_public_ids: list[str],
+    actor_public_id: str | None,
+):
+    """One unread "you were invited" notification per user for this event.
+
+    Any older invite notification for the same user + event is replaced, so
+    being removed and re-invited shows up as a fresh, unread notification.
+    """
+    user_ids = list(dict.fromkeys(str(user_id) for user_id in user_public_ids if user_id))
+    if not user_ids:
+        return []
+    delete_meeting_invite_notifications(event["id"], user_ids)
+    now = datetime.now(timezone.utc).isoformat()
+    response = (
+        supabase.table("notifications")
+        .insert([
+            {
+                "public_id": str(uuid4()),
+                "user_id": user_id,
+                "school": event["school"],
+                "type": MEETING_INVITE,
+                "event_id": event["id"],
+                "actor": str(actor_public_id) if actor_public_id else None,
+                "created_at": now,
+                "read_at": None,
+            }
+            for user_id in user_ids
+        ])
+        .select(NOTIFICATION_COLUMNS)
+        .execute()
+    )
+    return response.data or []
+
+
+def delete_meeting_invite_notifications(event_id: int, user_public_ids: list[str]):
+    user_ids = [str(user_id) for user_id in user_public_ids if user_id]
+    if not user_ids:
+        return 0
+    response = (
+        supabase.table("notifications")
+        .delete()
+        .eq("event_id", event_id)
+        .eq("type", MEETING_INVITE)
+        .in_("user_id", user_ids)
+        .select("id")
+        .execute()
+    )
+    return len(response.data or [])
+
+
+def delete_event_notifications(event_id: int):
+    response = (
+        supabase.table("notifications")
+        .delete()
+        .eq("event_id", event_id)
+        .select("id")
+        .execute()
+    )
+    return len(response.data or [])
+
+
+def mark_meeting_invite_notification_read(event_id: int, user_public_id: str):
+    response = (
+        supabase.table("notifications")
+        .update({"read_at": datetime.now(timezone.utc).isoformat()})
+        .eq("event_id", event_id)
+        .eq("user_id", user_public_id)
+        .eq("type", MEETING_INVITE)
+        .is_("read_at", "null")
+        .select("id")
+        .execute()
+    )
+    return len(response.data or [])
+
+
+def count_unread_notifications(user_public_id: str, school_id: int) -> int:
+    response = (
+        supabase.table("notifications")
+        .select("id", count="exact")
+        .eq("user_id", user_public_id)
+        .eq("school", school_id)
+        .is_("read_at", "null")
+        .execute()
+    )
+    if response.count is not None:
+        return response.count
+    return len(response.data or [])
+
+
+def fetch_notifications(
+    user_public_id: str,
+    school_id: int,
+    unread_only: bool = False,
+    limit: int = 50,
+):
+    """The user's notifications, newest first, with the meeting details joined in.
+
+    Notifications whose meeting no longer exists (or has moved to another
+    school) are left out rather than shown half-empty.
+    """
+    query = (
+        supabase.table("notifications")
+        .select(NOTIFICATION_COLUMNS)
+        .eq("user_id", user_public_id)
+        .eq("school", school_id)
+    )
+    if unread_only:
+        query = query.is_("read_at", "null")
+    rows = query.order("created_at", desc=True).limit(limit).execute().data or []
+    if not rows:
+        return []
+
+    event_ids = list({row["event_id"] for row in rows if row.get("event_id") is not None})
+    events = {}
+    attendance = {}
+    if event_ids:
+        events_response = (
+            supabase.table("calendar_events")
+            .select("id, public_id, title, event_type, starts_at, ends_at, location, color, organizer, recurrence_id")
+            .eq("school", school_id)
+            .in_("id", event_ids)
+            .execute()
+        )
+        events = {event["id"]: event for event in (events_response.data or [])}
+        participants_response = (
+            supabase.table("event_participants")
+            .select("event_id, attendance")
+            .eq("user_id", user_public_id)
+            .in_("event_id", event_ids)
+            .execute()
+        )
+        attendance = {
+            row["event_id"]: row.get("attendance")
+            for row in (participants_response.data or [])
+        }
+
+    actor_ids = list({str(row["actor"]) for row in rows if row.get("actor")})
+    actor_names = {}
+    if actor_ids:
+        actors_response = (
+            supabase.table("users")
+            .select("public_id, first_name, last_name")
+            .in_("public_id", actor_ids)
+            .execute()
+        )
+        actor_names = {
+            str(actor["public_id"]): " ".join(
+                part for part in (actor.get("first_name"), actor.get("last_name")) if part
+            )
+            for actor in (actors_response.data or [])
+        }
+
+    notifications = []
+    for row in rows:
+        event = events.get(row.get("event_id"))
+        if row["type"] == MEETING_INVITE and event is None:
+            continue
+        actor_name = actor_names.get(str(row.get("actor"))) if row.get("actor") else None
+        meeting_name = (event or {}).get("title") or "a meeting"
+        notifications.append({
+            "id": row["public_id"],
+            "type": row["type"],
+            "message": f"{actor_name or 'Someone'} invited you to {meeting_name}",
+            "created_at": row["created_at"],
+            "read_at": row.get("read_at"),
+            "read": row.get("read_at") is not None,
+            "actor": row.get("actor"),
+            "actor_name": actor_name,
+            "attendance": attendance.get(row.get("event_id")),
+            "event": {
+                "event_id": event["public_id"],
+                "title": event.get("title"),
+                "event_type": event.get("event_type"),
+                "starts_at": event["starts_at"],
+                "ends_at": event["ends_at"],
+                "location": event.get("location"),
+                "color": event.get("color"),
+                "organizer": event.get("organizer"),
+                "recurring": event.get("recurrence_id") is not None,
+            } if event else None,
+        })
+    return notifications
+
+
+def mark_notification_read(notification_public_id: str, user_public_id: str):
+    """Marks one of the user's notifications read. None if it isn't theirs."""
+    existing = (
+        supabase.table("notifications")
+        .select(NOTIFICATION_COLUMNS)
+        .eq("public_id", notification_public_id)
+        .eq("user_id", user_public_id)
+        .limit(1)
+        .execute()
+    ).data
+    if not existing:
+        return None
+    if existing[0].get("read_at"):
+        return existing[0]
+    response = (
+        supabase.table("notifications")
+        .update({"read_at": datetime.now(timezone.utc).isoformat()})
+        .eq("public_id", notification_public_id)
+        .eq("user_id", user_public_id)
+        .select(NOTIFICATION_COLUMNS)
+        .execute()
+    )
+    return response.data[0] if response.data else None
+
+
+def mark_all_notifications_read(user_public_id: str, school_id: int) -> int:
+    response = (
+        supabase.table("notifications")
+        .update({"read_at": datetime.now(timezone.utc).isoformat()})
+        .eq("user_id", user_public_id)
+        .eq("school", school_id)
+        .is_("read_at", "null")
+        .select("id")
+        .execute()
+    )
+    return len(response.data or [])
 
 
 ################################ GROUPS FUNCTIONS #####################################

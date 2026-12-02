@@ -378,8 +378,11 @@ function StudentProfilePage({
         defaultLayout={DEFAULT_STUDENT_LAYOUT}
         gridSizing
         key={`student-profile-${userId ?? "default"}-${student.id ?? "unknown"}`}
-        pageKey={`student-${student.id ?? "unknown"}`}
-        storageKey={`tile-layout-student-${userId ?? "default"}-${student.id ?? "unknown"}`}
+        //one shared layout for every student profile: arranging tiles on one
+        //student applies to all of them. The key keeps the "student-" prefix
+        //so Settings' "Reset all student pages" still clears it.
+        pageKey="student-profile"
+        storageKey={`tile-layout-student-${userId ?? "default"}`}
         tiles={studentTiles}
       />
     </>
