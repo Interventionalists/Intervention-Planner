@@ -31,7 +31,14 @@ const AssignmentGradesTile = lazy(
   () => import("../studtiles/AssignmentGradesTile")
 );
 
-function StudentProfilePage({ student, onBack, userId, onStudentUpdated, role }) {
+function StudentProfilePage({
+  student,
+  classmates = [],
+  onBack,
+  userId,
+  onStudentUpdated,
+  role,
+}) {
   const {
     assignments,
     setAssignments,
@@ -256,6 +263,7 @@ function StudentProfilePage({ student, onBack, userId, onStudentUpdated, role })
         >
           <AssignmentGradesTile
             assignments={assignments}
+            classmates={classmates}
             studentId={student.id}
             onAssignmentsChange={setAssignments}
             subjectGoals={subjectGoals}

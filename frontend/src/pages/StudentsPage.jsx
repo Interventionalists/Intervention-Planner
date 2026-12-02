@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { AlertTriangle, X } from "lucide-react";
 import StudentsList from "../components/StudentsList";
 import { PageHeading } from "../components/PageElements";
 import { apiFetch } from "../api";
+import ClassAssignmentSheet from "../studtiles/ClassAssignmentSheet";
 
 const API_BASE_URL = (
   import.meta.env.VITE_API_URL || "http://localhost:8000"
@@ -119,6 +121,23 @@ function StudentsPage({ query = "", selectedStudent, onSelect, userId, role }) {
   const [reloadKey, setReloadKey] = useState(0);
   const [gradeFilter, setGradeFilter] = useState("all");
   const [teacherFilter, setTeacherFilter] = useState("all");
+  const [isClassAssignmentOpen, setIsClassAssignmentOpen] = useState(false);
+  const [classAssignmentMessage, setClassAssignmentMessage] = useState("");
+  const [studentPendingInterventionRemoval, setStudentPendingInterventionRemoval] =
+    useState(null);
+  const [isConfirmingInterventionRemoval, setIsConfirmingInterventionRemoval] =
+    useState(false);
+
+  useEffect(() => {
+    if (!studentPendingInterventionRemoval) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape" && !isConfirmingInterventionRemoval) {
+        setStudentPendingInterventionRemoval(null);
+      }
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [studentPendingInterventionRemoval, isConfirmingInterventionRemoval]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -145,32 +164,40 @@ function StudentsPage({ query = "", selectedStudent, onSelect, userId, role }) {
               { signal: controller.signal },
               () => setRetryCount((count) => count + 1)
             ),
-            fetchWithRetry(
-              `${API_BASE_URL}/students-unassigned-fetch/${encodeURIComponent(userId)}`,
-              { signal: controller.signal },
-              () => setRetryCount((count) => count + 1)
-            ),
-            fetchWithRetry(
-              `${API_BASE_URL}/interventionists-fetch/${encodeURIComponent(userId)}`,
-              { signal: controller.signal },
-              () => setRetryCount((count) => count + 1)
-            ),
+            isTeacher
+              ? Promise.resolve(null)
+              : fetchWithRetry(
+                  `${API_BASE_URL}/students-unassigned-fetch/${encodeURIComponent(userId)}`,
+                  { signal: controller.signal },
+                  () => setRetryCount((count) => count + 1)
+                ),
+            isTeacher
+              ? Promise.resolve(null)
+              : fetchWithRetry(
+                  `${API_BASE_URL}/interventionists-fetch/${encodeURIComponent(userId)}`,
+                  { signal: controller.signal },
+                  () => setRetryCount((count) => count + 1)
+                ),
           ]);
         if (!assignedResponse.ok) {
           throw await requestError(assignedResponse, "Assigned student");
         }
-        if (!unassignedResponse.ok) {
+        if (unassignedResponse && !unassignedResponse.ok) {
           throw await requestError(unassignedResponse, "Unassigned student");
         }
-        if (!interventionistsResponse.ok) {
+        if (interventionistsResponse && !interventionistsResponse.ok) {
           throw await requestError(interventionistsResponse, "Interventionist");
         }
 
         const [assignedData, unassignedData, interventionistsData] =
           await Promise.all([
             assignedResponse.json(),
-            unassignedResponse.json(),
-            interventionistsResponse.json(),
+            unassignedResponse
+              ? unassignedResponse.json()
+              : Promise.resolve({ students: [] }),
+            interventionistsResponse
+              ? interventionistsResponse.json()
+              : Promise.resolve({ interventionists: [] }),
           ]);
         if (
           !Array.isArray(assignedData.students) ||
@@ -288,18 +315,41 @@ function StudentsPage({ query = "", selectedStudent, onSelect, userId, role }) {
       setUnassignedStudents((current) =>
         current.map((item) => (item.id === student.id ? updatedStudent : item))
       );
+      return true;
     } catch (statusError) {
       console.error("Error updating intervention status:", statusError);
       setStatusErrors((current) => ({
         ...current,
         [student.id]: statusError.userMessage || "Could not update intervention status.",
       }));
+      return false;
     } finally {
       setUpdatingStatus((current) => ({ ...current, [student.id]: false }));
     }
   };
 
-  const allStudents = [...students, ...unassignedStudents];
+  const handleInterventionStatusChange = (student, needsInterventions) => {
+    if (!needsInterventions) {
+      setStudentPendingInterventionRemoval(student);
+      return;
+    }
+    updateInterventionStatus(student, true);
+  };
+
+  const confirmInterventionRemoval = async () => {
+    if (!studentPendingInterventionRemoval) return;
+    setIsConfirmingInterventionRemoval(true);
+    const updated = await updateInterventionStatus(
+      studentPendingInterventionRemoval,
+      false
+    );
+    setIsConfirmingInterventionRemoval(false);
+    if (updated) setStudentPendingInterventionRemoval(null);
+  };
+
+  const allStudents = isTeacher
+    ? students
+    : [...students, ...unassignedStudents];
   const filterStudents = role === "admin" ? statusStudents : allStudents;
   const grades = [...new Set(filterStudents.map((student) => student.grade))].sort(
     (left, right) =>
@@ -332,10 +382,12 @@ function StudentsPage({ query = "", selectedStudent, onSelect, userId, role }) {
     <>
       <PageHeading
         eyebrow="Students"
-        title={role === "admin" ? "Student roster" : "Your students"}
+        title={isAdmin ? "Student roster" : isTeacher ? "Your class" : "Your students"}
         subtitle={
-          role === "admin"
+          isAdmin
             ? "All students in your school, with intervention status controls."
+            : isTeacher
+              ? "Manage intervention status and grades for students in your class."
             : "Students assigned to you and students available to assign."
         }
       />
@@ -363,21 +415,25 @@ function StudentsPage({ query = "", selectedStudent, onSelect, userId, role }) {
                 ))}
               </select>
             </label>
-            <label className="student-filter-field">
-              <span>Teacher</span>
-              <select
-                value={teacherFilter}
-                onChange={(event) => setTeacherFilter(event.target.value)}
-              >
-                <option value="all">All teachers</option>
-                {teachers.map((teacher) => (
-                  <option key={teacher} value={teacher}>{teacher}</option>
-                ))}
-              </select>
-            </label>
+            {!isTeacher && (
+              <label className="student-filter-field">
+                <span>Teacher</span>
+                <select
+                  value={teacherFilter}
+                  onChange={(event) => setTeacherFilter(event.target.value)}
+                >
+                  <option value="all">All teachers</option>
+                  {teachers.map((teacher) => (
+                    <option key={teacher} value={teacher}>{teacher}</option>
+                  ))}
+                </select>
+              </label>
+            )}
             <span className="student-filter-count" aria-live="polite">
-              {role === "admin"
+              {isAdmin
                 ? `School roster: ${filteredStatusStudents.length} of ${statusStudents.length}; unassigned needing interventions: ${filteredUnassignedStudents.length} of ${unassignedStudents.length}`
+                : isTeacher
+                  ? `Your class: ${filteredStudents.length} of ${students.length} students`
                 : `Assigned: ${filteredStudents.length} of ${students.length}; unassigned needing interventions: ${filteredUnassignedStudents.length} of ${unassignedStudents.length}`}
             </span>
             {(gradeFilter !== "all" || teacherFilter !== "all") && (
@@ -386,7 +442,7 @@ function StudentsPage({ query = "", selectedStudent, onSelect, userId, role }) {
               </button>
             )}
           </div>
-          {canManageInterventionStatus && (
+          {canManageInterventionStatus && !isTeacher && (
             <section className="student-list-section intervention-status-section">
               <h2>Students needing interventions</h2>
               <p>Choose which students should be included in interventionists' caseloads.</p>
@@ -413,7 +469,10 @@ function StudentsPage({ query = "", selectedStudent, onSelect, userId, role }) {
                           checked={student.needs_interventions === true}
                           disabled={updatingStatus[student.id]}
                           onChange={(event) =>
-                            updateInterventionStatus(student, event.target.checked)
+                            handleInterventionStatusChange(
+                              student,
+                              event.target.checked
+                            )
                           }
                         />
                         <span>
@@ -444,19 +503,40 @@ function StudentsPage({ query = "", selectedStudent, onSelect, userId, role }) {
             </section>
           )}
           {assignmentMessage && <p className="assignment-success" role="status">{assignmentMessage}</p>}
+          {classAssignmentMessage && (
+            <p className="assignment-success" role="status">{classAssignmentMessage}</p>
+          )}
           <section className="student-list-section">
-            <h2>
-              {isAdmin
-                ? "Assigned to interventionists"
-                : isTeacher
-                  ? "Your class"
-                  : "Assigned to you"}
-            </h2>
+            <div className="student-list-heading">
+              <h2>
+                {isAdmin
+                  ? "Assigned to interventionists"
+                  : isTeacher
+                    ? "Your class"
+                    : "Assigned to you"}
+              </h2>
+              {isTeacher && students.length > 0 && (
+                <button
+                  type="button"
+                  className="student-class-assignment-button"
+                  onClick={() => {
+                    setClassAssignmentMessage("");
+                    setIsClassAssignmentOpen(true);
+                  }}
+                >
+                  Add assignment
+                </button>
+              )}
+            </div>
             {filteredStudents.length ? (
               <StudentsList
                 list={filteredStudents}
                 selectedStudent={selectedStudent}
                 onSelect={onSelect}
+                showInterventionStatus={isTeacher}
+                updatingStatus={updatingStatus}
+                statusErrors={statusErrors}
+                onInterventionStatusChange={handleInterventionStatusChange}
               />
             ) : (
               <div className="card">
@@ -473,7 +553,7 @@ function StudentsPage({ query = "", selectedStudent, onSelect, userId, role }) {
             )}
           </section>
 
-          <section className="student-list-section">
+          {!isTeacher && <section className="student-list-section">
             <h2>Unassigned students</h2>
             {filteredUnassignedStudents.length ? (
               <div className="unassigned-student-list">
@@ -542,8 +622,95 @@ function StudentsPage({ query = "", selectedStudent, onSelect, userId, role }) {
                 <p>{unassignedStudents.length ? "No unassigned students match your search and filters." : "There are no unassigned students needing interventions."}</p>
               </div>
             )}
-          </section>
+          </section>}
         </>
+      )}
+      {isTeacher && isClassAssignmentOpen && (
+        <ClassAssignmentSheet
+          classmates={students}
+          onClose={() => setIsClassAssignmentOpen(false)}
+          onAssignmentsCreated={(createdAssignments) => {
+            setClassAssignmentMessage(
+              `Assignment grades saved for ${createdAssignments.length} student${
+                createdAssignments.length === 1 ? "" : "s"
+              }.`
+            );
+            setReloadKey((key) => key + 1);
+          }}
+        />
+      )}
+      {studentPendingInterventionRemoval && (
+        <div
+          className="calendar-event-modal-backdrop intervention-removal-confirm-backdrop"
+          onMouseDown={(event) => {
+            if (
+              event.target === event.currentTarget &&
+              !isConfirmingInterventionRemoval
+            ) {
+              setStudentPendingInterventionRemoval(null);
+            }
+          }}
+        >
+          <section
+            className="calendar-event-modal intervention-removal-confirm-modal"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="intervention-removal-confirm-title"
+            aria-describedby="intervention-removal-confirm-description"
+          >
+            <header className="intervention-removal-confirm-header">
+              <span className="intervention-removal-confirm-icon" aria-hidden="true">
+                <AlertTriangle size={21} />
+              </span>
+              <div>
+                <p className="calendar-event-modal-eyebrow">Remove intervention status</p>
+                <h2 id="intervention-removal-confirm-title">
+                  Remove {studentPendingInterventionRemoval.name} from interventions?
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="calendar-event-modal-close"
+                onClick={() => setStudentPendingInterventionRemoval(null)}
+                disabled={isConfirmingInterventionRemoval}
+                aria-label="Close confirmation"
+              >
+                <X size={18} />
+              </button>
+            </header>
+            <p
+              id="intervention-removal-confirm-description"
+              className="intervention-removal-confirm-description"
+            >
+              This student will no longer be marked as needing interventions and may be removed from interventionists' caseloads.
+            </p>
+            {statusErrors[studentPendingInterventionRemoval.id] && (
+              <p className="assignment-error" role="alert">
+                {statusErrors[studentPendingInterventionRemoval.id]}
+              </p>
+            )}
+            <div className="intervention-removal-confirm-actions">
+              <button
+                type="button"
+                className="ghost-button"
+                onClick={() => setStudentPendingInterventionRemoval(null)}
+                disabled={isConfirmingInterventionRemoval}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="intervention-removal-confirm-button"
+                onClick={confirmInterventionRemoval}
+                disabled={isConfirmingInterventionRemoval}
+              >
+                {isConfirmingInterventionRemoval
+                  ? "Updating..."
+                  : "Remove from interventions"}
+              </button>
+            </div>
+          </section>
+        </div>
       )}
     </>
   );

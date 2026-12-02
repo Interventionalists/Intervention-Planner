@@ -425,6 +425,11 @@ function PlannerApp({ onLogout, onUserUpdated, user }) {
               {page === "student-profile" && (
                 <StudentProfilePage
                   student={selectedStudent}
+                  classmates={studentsData.filter(
+                    (student) =>
+                      String(student.teacherId ?? "") ===
+                      String(user?.public_id ?? "")
+                  )}
                   onBack={() => selectPage(studentProfileReturnPage)}
                   userId={user?.public_id}
                   role={user?.role}
