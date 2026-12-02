@@ -57,8 +57,8 @@ def save_layout(
 
 
 #resets a whole group of pages back to the app's default layout by deleting
-#the user's saved copies. Student layouts are stored one row per student, so
-#"students" clears every student profile page at once.
+#the user's saved copies. Student profiles share one "student-profile" row;
+#"students" clears it plus any older per-student rows ("student-42").
 @router.delete("/layouts")
 def reset_layouts(
     scope: Literal["dashboard", "students"],
