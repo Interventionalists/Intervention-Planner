@@ -1,3 +1,4 @@
+import logging
 from datetime import date, datetime, timedelta
 from typing import Literal
 from uuid import UUID, uuid4
@@ -19,7 +20,10 @@ from database.supabase_client import (
     create_calendar_event,
     create_calendar_event_participants,
     create_calendar_recurrence,
+    create_meeting_invite_notifications,
     create_session,
+    delete_event_notifications,
+    delete_meeting_invite_notifications,
     delete_calendar_recurrence,
     delete_calendar_event,
     delete_calendar_event_participants,
@@ -35,12 +39,54 @@ from database.supabase_client import (
     fetch_student_ids_needing_interventions,
     fetch_student_ownership,
     fetch_user_school_by_public_id,
+    mark_meeting_invite_notification_read,
     update_calendar_event,
     update_calendar_recurrence,
     update_event_participant_attendance,
 )
 
 router = APIRouter()
+logger = logging.getLogger("intervention_planner.notifications")
+
+
+#Notifications are a side effect of saving a meeting, never a reason for the
+#save to fail: errors are logged and swallowed so a notifications outage (or
+#an environment where the table hasn't been migrated yet) can't block the
+#calendar.
+def _notify_invited_users(event: dict, user_ids, actor_id) -> None:
+    recipients = [
+        str(user_id)
+        for user_id in dict.fromkeys(user_ids)
+        if user_id
+        and str(user_id) != str(actor_id)
+        and str(user_id) != str(event.get("organizer"))
+    ]
+    if not recipients:
+        return
+    try:
+        create_meeting_invite_notifications(event, recipients, actor_id)
+    except Exception:
+        logger.exception("Could not create invite notifications for event %s", event.get("id"))
+
+
+def _clear_invite_notifications(event_id: int, user_ids) -> None:
+    user_ids = [str(user_id) for user_id in user_ids if user_id]
+    if not user_ids:
+        return
+    try:
+        delete_meeting_invite_notifications(event_id, user_ids)
+    except Exception:
+        logger.exception("Could not remove invite notifications for event %s", event_id)
+
+
+def _participant_user_ids(rows) -> set[str]:
+    #accepts participant dict rows or CalendarParticipantCreate models
+    user_ids = set()
+    for row in rows or []:
+        user_id = row.get("user_id") if isinstance(row, dict) else row.user_id
+        if user_id:
+            user_ids.add(str(user_id))
+    return user_ids
 
 
 def _validate_timezone(value: datetime) -> datetime:
@@ -285,6 +331,11 @@ def respond_to_calendar_invitation(
         )
         if updated is None:
             raise RuntimeError("Unable to save your response.")
+        #answering the invite counts as having seen it
+        try:
+            mark_meeting_invite_notification_read(event["id"], user["public_id"])
+        except Exception:
+            logger.exception("Could not mark invite notification read for event %s", event["id"])
     except HTTPException:
         raise
     except Exception as error:
@@ -472,7 +523,8 @@ def _participant_rows(
     return rows
 
 
-def _replace_event_participants(event_id: int, participants) -> None:
+def _replace_event_participants(event_id: int, participants) -> tuple[set, set]:
+    """Swaps in the new invite list; returns (added, removed) user public_ids."""
     existing_rows = fetch_calendar_event_participants(event_id)
     delete_calendar_event_participants(event_id)
     if participants:
@@ -481,6 +533,9 @@ def _replace_event_participants(event_id: int, participants) -> None:
         )
         if len(saved) != len(participants):
             raise RuntimeError("Not all invited participants were saved.")
+    before = _participant_user_ids(existing_rows)
+    after = _participant_user_ids(participants)
+    return after - before, before - after
 
 
 def _copy_participant_rows(event_id: int, participant_rows: list[dict]) -> None:
@@ -625,6 +680,11 @@ def _delete_event_and_recurrence(
 
     for series_event in events_by_id.values():
         delete_calendar_event_participants(series_event["id"])
+        #the FK cascades this too; done explicitly so it doesn't depend on it
+        try:
+            delete_event_notifications(series_event["id"])
+        except Exception:
+            logger.exception("Could not remove notifications for event %s", series_event["id"])
         deleted = delete_calendar_event(
             series_event["public_id"],
             series_event["school"],
@@ -860,6 +920,9 @@ def add_calendar_event(
             })
             if session is None:
                 raise RuntimeError("Student session creation failed.")
+        _notify_invited_users(
+            event, _participant_user_ids(payload.participants), user["public_id"]
+        )
     except HTTPException:
         if recurrence is not None:
             delete_calendar_recurrence(recurrence["id"])
@@ -970,6 +1033,12 @@ def edit_calendar_event(
                 _split_series_before(
                     event, recurrence, target_date, source_participants, True
                 )
+                _notify_invited_users(
+                    occurrence_event,
+                    _participant_user_ids(attendee_data)
+                    - _participant_user_ids(source_participants),
+                    user["public_id"],
+                )
                 return {"event": occurrence_event}
 
             next_recurrence = recurrence_value
@@ -1005,6 +1074,12 @@ def edit_calendar_event(
             _copy_participant_rows(future_event["id"], attendee_data)
             _split_series_before(
                 event, recurrence, target_date, source_participants, False
+            )
+            _notify_invited_users(
+                future_event,
+                _participant_user_ids(attendee_data)
+                - _participant_user_ids(source_participants),
+                user["public_id"],
             )
             return {"event": future_event}
 
@@ -1061,7 +1136,11 @@ def edit_calendar_event(
         if updated_event is None:
             raise HTTPException(status_code=404, detail="Calendar event not found.")
         if participants_requested and participants_value is not None:
-            _replace_event_participants(updated_event["id"], participants_value)
+            added, removed = _replace_event_participants(
+                updated_event["id"], participants_value
+            )
+            _notify_invited_users(updated_event, added, user["public_id"])
+            _clear_invite_notifications(updated_event["id"], removed)
         if recurrence_requested and recurrence_value is None and event.get("recurrence_id"):
             delete_calendar_recurrence(event["recurrence_id"])
     except HTTPException:
