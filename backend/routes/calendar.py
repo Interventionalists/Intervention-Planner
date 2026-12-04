@@ -48,6 +48,10 @@ from database.supabase_client import (
 router = APIRouter()
 logger = logging.getLogger("intervention_planner.notifications")
 
+#the month grid is the widest view (~6 weeks); this leaves headroom while
+#keeping recurring-series expansion bounded
+MAX_CALENDAR_RANGE = timedelta(days=62)
+
 
 #Notifications are a side effect of saving a meeting, never a reason for the
 #save to fail: errors are logged and swallowed so a notifications outage (or
@@ -116,6 +120,11 @@ def get_calendar_events(
             raise HTTPException(
                 status_code=422,
                 detail="Calendar range end must be after its start.",
+            )
+        if ends_at - starts_at > MAX_CALENDAR_RANGE:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Calendar range can be at most {MAX_CALENDAR_RANGE.days} days.",
             )
         school_id = fetch_user_school_by_public_id(user["public_id"])
         if school_id is None:
