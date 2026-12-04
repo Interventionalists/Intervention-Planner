@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
+  Bell,
   CalendarDays,
+  Check,
   CircleUserRound,
   LayoutDashboard,
   LogOut,
@@ -13,6 +15,9 @@ import {
   UserRoundCog,
   X,
 } from "lucide-react";
+import { apiFetch } from "../api";
+
+const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
 
 const navItems = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -213,6 +218,77 @@ function StudentSearch({
   );
 }
 
+function MeetingNotifications() {
+  const [notifications, setNotifications] = useState([]);
+  const [error, setError] = useState("");
+  const [responding, setResponding] = useState("");
+
+  async function loadNotifications() {
+    try {
+      const response = await apiFetch(`${API_BASE_URL}/calendar-notifications`);
+      const result = await response.json();
+      if (!response.ok) throw new Error(result?.detail || "Unable to load meeting invitations.");
+      setNotifications(result.notifications || []);
+      setError("");
+    } catch (loadError) {
+      setError(loadError.message || "Unable to load meeting invitations.");
+    }
+  }
+
+  useEffect(() => { loadNotifications(); }, []);
+
+  async function respond(item, responseValue) {
+    setResponding(item.event_id);
+    setError("");
+    try {
+      const response = await apiFetch(
+        `${API_BASE_URL}/calendar-events/${encodeURIComponent(item.event_id)}/response`,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ response: responseValue }) }
+      );
+      const result = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(result?.detail || "Unable to save your response.");
+      setNotifications((current) => current.filter((invitation) => invitation.event_id !== item.event_id));
+    } catch (responseError) {
+      setError(responseError.message || "Unable to save your response.");
+    } finally {
+      setResponding("");
+    }
+  }
+
+  return (
+    <details className="meeting-notifications" onToggle={(event) => event.currentTarget.open && loadNotifications()}>
+      <summary aria-label={`Meeting invitations${notifications.length ? `, ${notifications.length} pending` : ""}`}>
+        <Bell size={20} />
+        {notifications.length > 0 && <span className="notification-count">{notifications.length}</span>}
+      </summary>
+      <section className="notification-panel" aria-label="Meeting invitations">
+        <h2>Meeting invitations</h2>
+        {error && <p className="notification-error" role="alert">{error}</p>}
+        {notifications.length ? (
+          <ul className="notification-list">
+            {notifications.map((item) => (
+              <li className="notification-item" key={item.event_id}>
+                <div className="notification-summary">
+                  <strong title={item.title || item.event_type}>{item.title || item.event_type || "Meeting"}</strong>
+                  <span title={`From ${item.organizer_name || "a colleague"}`}>From {item.organizer_name || "a colleague"}</span>
+                  <time dateTime={item.starts_at}>
+                    {new Date(item.starts_at).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}{" "}
+                    {new Date(item.starts_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
+                  </time>
+                </div>
+                <div className="notification-actions">
+                  <button disabled={responding === item.event_id} onClick={() => respond(item, "accepted")} type="button"><Check size={14} />Accept</button>
+                  <button disabled={responding === item.event_id} onClick={() => respond(item, "declined")} type="button"><X size={14} />Deny</button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="notification-empty">No pending meeting invitations.</p>}
+      </section>
+    </details>
+  );
+}
+
 export function Header({
   query,
   setQuery,
@@ -242,6 +318,8 @@ export function Header({
           students={searchStudents}
         />
       )}
+
+      <MeetingNotifications />
 
       <div className="profile">
         <span>Hello, {userName}</span>
