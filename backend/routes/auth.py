@@ -21,6 +21,9 @@ MAX_LOGIN_ATTEMPTS = 5
 LOCKOUT_MINUTES = 15
 
 LOCKED_DETAIL = f"Account locked due to too many failed attempts. Try again in {LOCKOUT_MINUTES} minutes."
+#returned as 503 when the user store can't be reached, so the client can tell
+#an outage apart from bad credentials (401)
+UNAVAILABLE_DETAIL = "Sign-in is temporarily unavailable. Please try again in a few minutes."
 
 
 class LoginRequest(BaseModel):
@@ -92,14 +95,15 @@ def is_locked(locked_until) -> bool:
 
 
 #verifies email/password with lockout enforcement and returns the full user
-#row on success. Raises 401 for bad credentials and 423 while locked. A locked
+#row on success. Raises 401 for bad credentials, 423 while locked and
+#503 if the database can't be reached. A locked
 #account is rejected even with the correct password, and attempts made while
 #locked are not counted, so the lock isn't extended by repeated tries.
 def authenticate(email: str, password: str):
     try:
         user = fetch_user_by_email(email)
     except Exception as e:
-        raise HTTPException(status_code=500, detail="Unable to sign in.") from e
+        raise HTTPException(status_code=503, detail=UNAVAILABLE_DETAIL) from e
 
     if not user:
         #spend the same bcrypt time as a real account so response timing
@@ -127,7 +131,7 @@ def authenticate(email: str, password: str):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail="Unable to sign in.") from e
+        raise HTTPException(status_code=503, detail=UNAVAILABLE_DETAIL) from e
 
     return user
 

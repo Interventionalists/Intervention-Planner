@@ -280,6 +280,25 @@ def test_overlong_password_is_401_not_500(client, db):
     assert response.status_code == 401
 
 
+def test_login_db_outage_is_503_not_401(client, db, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError('connection refused to "secret_internal_host"')
+
+    monkeypatch.setattr("routes.auth.fetch_user_by_email", boom)
+    response = client.post("/login", json={"email": "t1@one.test", "password": PW})
+    assert response.status_code == 503
+    assert "secret_internal_host" not in response.text
+
+
+def test_login_outage_while_recording_attempt_is_503(client, db, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr("routes.auth.record_login_attempt", boom)
+    response = client.post("/login", json={"email": "t1@one.test", "password": "wrong-password"})
+    assert response.status_code == 503
+
+
 # ---- L2: internal error text never reaches the client ----
 
 def test_internal_error_text_is_not_returned(client, db, monkeypatch):

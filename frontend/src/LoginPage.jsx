@@ -4,6 +4,24 @@ import { ArrowLeft, ArrowRight, KeyRound, LockKeyhole } from "lucide-react";
 const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
 const MIN_PASSWORD_LENGTH = 8;
 
+const OUTAGE_MESSAGE =
+  "Sign-in is temporarily unavailable. Please try again in a few minutes.";
+const NETWORK_MESSAGE =
+  "Unable to reach the server. Check your connection and try again.";
+
+//maps a failed auth response to a user-facing message so a service outage
+//(5xx, including proxy errors that return HTML) never reads as bad credentials
+async function describeAuthFailure(response, credentialsMessage) {
+  const body = await response.json().catch(() => ({}));
+  const detail = typeof body.detail === "string" ? body.detail : "";
+
+  if (response.status === 401) return credentialsMessage;
+  if (response.status === 423) return detail || "Account locked. Please try again later.";
+  if (response.status === 429) return "Too many attempts. Please wait a moment and try again.";
+  if (response.status >= 500) return OUTAGE_MESSAGE;
+  return detail || "Something went wrong. Please try again.";
+}
+
 function LoginPage({ onSubmit }) {
   const [mode, setMode] = useState("login");
   const [email, setEmail] = useState("");
@@ -44,19 +62,14 @@ function LoginPage({ onSubmit }) {
       });
 
       if (!response.ok) {
-        if (response.status === 423) {
-          const body = await response.json().catch(() => ({}));
-          setError(body.detail || "Account locked. Please try again later.");
-        } else {
-          setError("Invalid email or password.");
-        }
+        setError(await describeAuthFailure(response, "Invalid email or password."));
         return;
       }
 
       // { access_token, token_type, user }
       onSubmit(await response.json());
     } catch (err) {
-      setError("Unable to reach the server. Please try again.");
+      setError(NETWORK_MESSAGE);
     } finally {
       setIsSubmitting(false);
     }
@@ -184,18 +197,13 @@ export function ResetPasswordForm({
       });
 
       if (!response.ok) {
-        if (response.status === 401) {
-          setError("Invalid email or current password.");
-        } else {
-          const body = await response.json().catch(() => ({}));
-          setError(body.detail || "Unable to reset password. Please try again.");
-        }
+        setError(await describeAuthFailure(response, "Invalid email or current password."));
         return;
       }
 
       onSuccess();
     } catch (err) {
-      setError("Unable to reach the server. Please try again.");
+      setError(NETWORK_MESSAGE);
     } finally {
       setIsSubmitting(false);
     }
