@@ -176,6 +176,8 @@ def assign_student(
     user: dict = Depends(get_current_user),
 ):
     require_self_or_admin(user, payload.requester_id)
+    if user.get("role") not in {"admin", "interventionist"}:
+        raise HTTPException(403, "Not allowed to change assignments.")
     try:
         school_id = fetch_user_school_by_public_id(str(payload.requester_id))
         if school_id is None:
@@ -260,6 +262,9 @@ def update_student(
         "parent_name",
     }:
         raise HTTPException(status_code=403, detail="Admin access required")
+    if "interventionist" in updates:
+        if user.get("role") not in {"admin", "interventionist"}:
+            raise HTTPException(403, "Not allowed to change assignments.")
     if "interventionist" in updates and updates["interventionist"] is None:
         updates["group_number"] = None
 
