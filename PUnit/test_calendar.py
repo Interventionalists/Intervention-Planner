@@ -680,7 +680,7 @@ def test_delete_calendar_series_removes_all_referencing_events_before_recurrence
     monkeypatch.setattr(
         calendar,
         "fetch_calendar_events_for_series",
-        lambda *_args: queried_series.append(args) or [event, sibling],
+        lambda *_args: queried_series.append(_args) or [event, sibling],
     )
     monkeypatch.setattr(
         calendar,
@@ -1095,3 +1095,87 @@ def test_fetch_calendar_events_resolves_school_participants(monkeypatch):
         session_group_ids={3},
     )
     assert [event["id"] for event in group_sessions] == [9, 11]
+
+
+@pytest.mark.parametrize("method", ["put", "delete"])
+@pytest.mark.parametrize("occurrence_at", [None, "2026-11-11T09:00:00", "not-a-date"])
+def test_occurrence_actions_reject_invalid_occurrence_dates(
+    client,
+    monkeypatch,
+    method,
+    occurrence_at,
+):
+    event_id = "123e4567-e89b-12d3-a456-426614174000"
+    event = {
+        "id": 9,
+        "public_id": event_id,
+        "school": 7,
+        "organizer": "user-123",
+        "series_id": "series-123",
+        "recurrence_id": 5,
+        "starts_at": "2026-11-04T09:00:00-06:00",
+        "ends_at": "2026-11-04T09:30:00-06:00",
+    }
+    recurrence = {
+        "id": 5,
+        "weekdays": [2],
+        "every_n_weeks": 1,
+        "ends_on": "2026-12-31",
+    }
+
+    monkeypatch.setattr(calendar, "fetch_calendar_event", lambda _id: event)
+    monkeypatch.setattr(calendar, "fetch_user_school_by_public_id", lambda _id: 7)
+    monkeypatch.setattr(calendar, "fetch_calendar_recurrence", lambda _id: recurrence)
+
+    params = {"scope": "occurrence"}
+    if occurrence_at is not None:
+        params["occurrence_at"] = occurrence_at
+
+    if method == "put":
+        response = client.put(
+            f"/calendar-events/{event_id}",
+            params=params,
+            json={"title": "Updated meeting"},
+        )
+    else:
+        response = client.delete(
+            f"/calendar-events/{event_id}",
+            params=params,
+        )
+
+    assert response.status_code == 422
+
+
+def test_occurrence_actions_reject_date_outside_series(client, monkeypatch):
+    event_id = "123e4567-e89b-12d3-a456-426614174000"
+    event = {
+        "id": 9,
+        "public_id": event_id,
+        "school": 7,
+        "organizer": "user-123",
+        "series_id": "series-123",
+        "recurrence_id": 5,
+        "starts_at": "2026-11-04T09:00:00-06:00",
+        "ends_at": "2026-11-04T09:30:00-06:00",
+    }
+    recurrence = {
+        "id": 5,
+        "weekdays": [2],
+        "every_n_weeks": 1,
+        "ends_on": "2026-12-31",
+    }
+
+    monkeypatch.setattr(calendar, "fetch_calendar_event", lambda _id: event)
+    monkeypatch.setattr(calendar, "fetch_user_school_by_public_id", lambda _id: 7)
+    monkeypatch.setattr(calendar, "fetch_calendar_recurrence", lambda _id: recurrence)
+
+    response = client.delete(
+        f"/calendar-events/{event_id}",
+        params={
+            "scope": "occurrence",
+            "occurrence_at": "2026-11-10T09:00:00-06:00",
+        },
+    )
+
+    assert response.status_code == 422
+    assert "not an occurrence" in response.json()["detail"]
