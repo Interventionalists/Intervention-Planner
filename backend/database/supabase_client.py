@@ -51,7 +51,10 @@ def fetch_user_auth(user_id):
     if not response.data:
         return None
     row = response.data[0]
-    return {key: row.get(key) for key in ("id", "public_id", "role", "read_only", "school")}
+    return {
+        key: row.get(key)
+        for key in ("id", "public_id", "role", "read_only", "school", "sessions_revoked_at")
+    }
 
 #hashes a plaintext password for storage in password_hash. bcrypt generates
 #and embeds a random salt per call, so no separate salt column is needed.
