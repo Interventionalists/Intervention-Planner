@@ -1227,6 +1227,11 @@ def fetch_calendar_events(
                     and row["student_id"] in target_student_ids
                 )
             }
+            attending_event_ids.update(
+                event["id"]
+                for event in events
+                if event.get("regarding_student") in target_student_ids
+            )
             events = [
                 event
                 for event in events
