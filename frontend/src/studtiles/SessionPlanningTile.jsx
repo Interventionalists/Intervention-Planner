@@ -7,6 +7,7 @@ import {
   Check,
   ClipboardList,
   Plus,
+  Repeat2,
   X,
 } from "lucide-react";
 
@@ -124,6 +125,28 @@ export default function SessionPlanningTile({
       setMessage(error instanceof TypeError
         ? "Could not reach the backend. Check that it is running and VITE_API_URL is correct."
         : error.message || "Could not save this session.");
+    }
+  };
+
+  const stopRepeatingSession = async (session) => {
+    setMessage("");
+    try {
+      const response = await apiFetch(
+        `${API_BASE_URL}/sessions-stopRecurrence/${encodeURIComponent(session.id)}`,
+        { method: "PATCH" }
+      );
+      const result = await getResponseResult(response, "Update session recurrence");
+      if (!result.session) {
+        throw new Error("The session response has an unexpected format.");
+      }
+      setSessions((currentSessions) => currentSessions.map((currentSession) =>
+        currentSession.id === session.id ? toSessionView(result.session) : currentSession
+      ));
+      setMessage("Session will happen once.");
+    } catch (error) {
+      setMessage(error instanceof TypeError
+        ? "Could not reach the backend. Check that it is running and VITE_API_URL is correct."
+        : error.message || "Could not stop this session from repeating.");
     }
   };
 
@@ -295,6 +318,17 @@ export default function SessionPlanningTile({
                       type="button"
                     >
                       <Check size={18} />
+                    </button>
+                  )}
+                  {session.recurrence && (
+                    <button
+                      aria-label={`Make ${session.planTitle} a one-time session`}
+                      className="session-icon-button"
+                      onClick={() => stopRepeatingSession(session)}
+                      title="Make one-time"
+                      type="button"
+                    >
+                      <Repeat2 size={18} />
                     </button>
                   )}
                   <button

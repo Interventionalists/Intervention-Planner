@@ -1029,6 +1029,25 @@ def edit_calendar_event(
         if recurrence_requested:
             if recurrence_value is None:
                 updates.update(recurrence_id=None, series_id=None)
+                if event.get("recurrence_id") is not None:
+                    organizer_id = None if user["role"] == "admin" else user["public_id"]
+                    series_events = fetch_calendar_events_for_series(
+                        event.get("series_id"),
+                        event.get("recurrence_id"),
+                        event["school"],
+                        event["organizer"] if user["role"] != "admin" else None,
+                    )
+                    for series_event in series_events:
+                        if series_event["public_id"] == str(event_id):
+                            continue
+                        detached_event = update_calendar_event(
+                            series_event["public_id"],
+                            series_event["school"],
+                            {"recurrence_id": None, "series_id": None},
+                            organizer_id,
+                        )
+                        if detached_event is None:
+                            raise RuntimeError("Unable to detach a meeting from the series.")
             else:
                 recurrence_data = recurrence_value.model_dump(mode="json")
                 if starts_at.weekday() not in recurrence_data["weekdays"]:

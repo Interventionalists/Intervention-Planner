@@ -680,7 +680,7 @@ def test_delete_calendar_series_removes_all_referencing_events_before_recurrence
     monkeypatch.setattr(
         calendar,
         "fetch_calendar_events_for_series",
-        lambda *args: queried_series.append(args) or [event, sibling],
+        lambda *_args: queried_series.append(args) or [event, sibling],
     )
     monkeypatch.setattr(
         calendar,
@@ -857,6 +857,55 @@ def test_edit_recurring_meeting_future_occurrences_splits_series(client, monkeyp
     assert saved["event"]["title"] == "Updated weekly meeting"
     assert saved["event"]["recurrence_id"] == 6
     assert saved["truncated"] == (5, {"ends_on": "2026-11-10"})
+
+
+def test_edit_recurring_meeting_series_can_disable_recurrence(client, monkeypatch):
+    event_id = "123e4567-e89b-12d3-a456-426614174000"
+    event = {
+        "id": 9,
+        "public_id": event_id,
+        "school": 7,
+        "organizer": "user-123",
+        "series_id": "series-123",
+        "recurrence_id": 5,
+        "event_type": "meeting",
+        "title": "Weekly meeting",
+        "starts_at": "2026-11-04T09:00:00-06:00",
+        "ends_at": "2026-11-04T09:30:00-06:00",
+    }
+    recurrence = {
+        "id": 5,
+        "weekdays": [2],
+        "every_n_weeks": 1,
+        "ends_on": "2026-12-31",
+    }
+    saved = {}
+
+    monkeypatch.setattr(calendar, "fetch_calendar_event", lambda _id: event)
+    monkeypatch.setattr(calendar, "fetch_user_school_by_public_id", lambda _id: 7)
+    monkeypatch.setattr(calendar, "fetch_calendar_recurrence", lambda _id: recurrence)
+    monkeypatch.setattr(calendar, "fetch_calendar_events_for_series", lambda *_args: [event])
+
+    def update_event(public_id, school_id, updates, organizer_id):
+        saved["updates"] = updates
+        return {**event, **updates}
+
+    monkeypatch.setattr(calendar, "update_calendar_event", update_event)
+    monkeypatch.setattr(
+        calendar,
+        "delete_calendar_recurrence",
+        lambda recurrence_id: saved.update(deleted_recurrence_id=recurrence_id),
+    )
+
+    response = client.put(
+        f"/calendar-events/{event_id}",
+        params={"scope": "series"},
+        json={"recurrence": None},
+    )
+
+    assert response.status_code == 200
+    assert saved["updates"] == {"recurrence_id": None, "series_id": None}
+    assert saved["deleted_recurrence_id"] == 5
 
 
 def test_fetch_calendar_events_resolves_school_participants(monkeypatch):

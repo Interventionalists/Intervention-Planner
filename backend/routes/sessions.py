@@ -276,3 +276,45 @@ def edit_planned_session(
     except Exception as error:
         raise HTTPException(status_code=500, detail=str(error)) from error
     return {"session": updated_session}
+
+
+@router.patch("/sessions-stopRecurrence/{session_id}")
+def stop_session_recurrence(
+    session_id: int,
+    user: dict = Depends(get_current_user),
+):
+    try:
+        session = fetch_session(session_id)
+        if not session:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if session["status"] != "planned":
+            raise HTTPException(status_code=409, detail="Only planned sessions can be changed")
+        require_student_access(user, session["student_id"])
+
+        calendar_event = fetch_calendar_event_by_id(session_id)
+        if not calendar_event:
+            raise HTTPException(status_code=404, detail="Calendar event not found")
+        if (
+            user["role"] != "admin"
+            and str(calendar_event.get("organizer")) != str(user["public_id"])
+        ):
+            raise HTTPException(status_code=404, detail="Session not found")
+        recurrence_id = calendar_event.get("recurrence_id")
+        if recurrence_id is None:
+            raise HTTPException(status_code=409, detail="This session does not repeat")
+
+        organizer_id = None if user["role"] == "admin" else user["public_id"]
+        updated_event = update_calendar_event(
+            calendar_event["public_id"],
+            calendar_event["school"],
+            {"recurrence_id": None, "series_id": None},
+            organizer_id,
+        )
+        if not updated_event:
+            raise HTTPException(status_code=404, detail="Calendar event not found")
+        delete_calendar_recurrence(recurrence_id)
+        return {"session": {**session, "recurrence": None}}
+    except HTTPException:
+        raise
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=str(error)) from error
