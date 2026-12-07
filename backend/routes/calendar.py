@@ -40,6 +40,7 @@ from database.supabase_client import (
     fetch_student_ownership,
     fetch_user_school_by_public_id,
     mark_meeting_invite_notification_read,
+    replace_calendar_event_participants,
     update_calendar_event,
     update_calendar_recurrence,
     update_event_participant_attendance,
@@ -537,13 +538,10 @@ def _participant_rows(
 def _replace_event_participants(event_id: int, participants) -> tuple[set, set]:
     """Swaps in the new invite list; returns (added, removed) user public_ids."""
     existing_rows = fetch_calendar_event_participants(event_id)
-    delete_calendar_event_participants(event_id)
-    if participants:
-        saved = create_calendar_event_participants(
-            _participant_rows(participants, event_id, existing_rows)
-        )
-        if len(saved) != len(participants):
-            raise RuntimeError("Not all invited participants were saved.")
+    participant_rows = _participant_rows(participants, event_id)
+    saved_count = replace_calendar_event_participants(event_id, participant_rows)
+    if saved_count != len(participants):
+        raise RuntimeError("Not all invited participants were saved.")
     before = _participant_user_ids(existing_rows)
     after = _participant_user_ids(participants)
     return after - before, before - after

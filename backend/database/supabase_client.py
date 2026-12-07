@@ -1430,6 +1430,19 @@ def create_calendar_event_participants(participants: list[dict]):
     return response.data
 
 
+def replace_calendar_event_participants(event_id: int, participants: list[dict]) -> int:
+    response = supabase.rpc(
+        "replace_calendar_event_participants",
+        {
+            "p_event_id": event_id,
+            "p_participants": participants,
+        },
+    ).execute()
+    if not isinstance(response.data, int):
+        raise RuntimeError("The participant replacement returned an invalid result.")
+    return response.data
+
+
 def fetch_calendar_event_participants(event_id: int):
     response = (
         supabase.table("event_participants")
