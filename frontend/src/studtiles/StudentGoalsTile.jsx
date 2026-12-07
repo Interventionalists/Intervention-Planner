@@ -1,20 +1,14 @@
 import { useEffect, useState } from "react";
 import { CardTitle } from "../components/PageElements";
 import { apiFetch } from "../api";
-import { normalizeAssignmentSubject } from "../utils/assignmentGrades";
+import {
+  ASSIGNMENT_SUBJECTS,
+  normalizeAssignmentSubject,
+} from "../utils/assignmentGrades";
 
 const API_BASE_URL = (
   import.meta.env.VITE_API_URL || "http://localhost:8000"
 ).replace(/\/+$/, "");
-const SUBJECTS = [
-  ["math", "Math"],
-  ["english", "English"],
-  ["social_studies", "Social studies"],
-  ["science", "Science"],
-  ["art", "Art"],
-  ["p_e", "P.E."],
-];
-
 function StudentGoalsTile({
   studentId,
   currentGrades = {},
@@ -149,7 +143,7 @@ function StudentGoalsTile({
     setMessage("");
 
     const submittedGoals = {};
-    for (const [subject] of SUBJECTS) {
+    for (const [subject] of ASSIGNMENT_SUBJECTS) {
       const value = goals[subject];
       if (value === "" || value == null) continue;
       const grade = Number(value);
@@ -234,7 +228,7 @@ function StudentGoalsTile({
             <span>Goal</span>
             <span>Actual grade</span>
           </div>
-          {SUBJECTS.map(([subject, label]) => (
+          {ASSIGNMENT_SUBJECTS.map(([subject, label]) => (
             <div key={subject}>
               <span>{label}</span>
               <strong>
@@ -261,7 +255,7 @@ function StudentGoalsTile({
                 <span>Goal</span>
                 <span>Actual grade</span>
               </div>
-              {SUBJECTS.map(([subject, label]) => (
+              {ASSIGNMENT_SUBJECTS.map(([subject, label]) => (
                 <div className="student-goals-edit-row" key={subject}>
                   <label htmlFor={`goal-${subject}`}>{label}</label>
                   <div className="student-goals-input">

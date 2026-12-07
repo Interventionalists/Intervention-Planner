@@ -1,3 +1,12 @@
+export const ASSIGNMENT_SUBJECTS = [
+  ["math", "Math"],
+  ["english", "English"],
+  ["social_studies", "Social studies"],
+  ["science", "Science"],
+  ["art", "Art"],
+  ["p_e", "P.E."],
+];
+
 export function getAssignmentClass(assignment) {
   const className = assignment.class ?? assignment.subject;
   return typeof className === "string" ? className.trim() : "";

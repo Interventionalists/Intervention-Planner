@@ -13,6 +13,7 @@ import { AreaChart, BarChart3, LineChart, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch } from "../api";
 import { CardTitle } from "../components/PageElements";
+import ClassAssignmentSheet from "./ClassAssignmentSheet";
 import {
   getAssignmentClass,
   getAssignmentGrade,
@@ -77,6 +78,7 @@ function AssignmentGradesTile({
   assignments,
   subjectGoals = {},
   studentId,
+  classmates = [],
   onAssignmentsChange,
   role,
   isLoading,
@@ -85,6 +87,7 @@ function AssignmentGradesTile({
   const [selectedClass, setSelectedClass] = useState("all");
   const [chartType, setChartType] = useState("line");
   const [isSheetOpen, setIsSheetOpen] = useState(false);
+  const [isClassSheetOpen, setIsClassSheetOpen] = useState(false);
   const [highlightedPointId, setHighlightedPointId] = useState(null);
   const [drafts, setDrafts] = useState({});
   const [pendingDeleteIds, setPendingDeleteIds] = useState([]);
@@ -100,6 +103,8 @@ function AssignmentGradesTile({
   const canEditPoints = ["teacher", "interventionist", "interventionalist"].includes(
     normalizedRole
   );
+  const canAddClassAssignment =
+    normalizedRole === "teacher" && classmates.length > 0;
 
   useEffect(() => {
     if (!isSheetOpen) return undefined;
@@ -521,6 +526,16 @@ function AssignmentGradesTile({
             {isSheetOpen ? "Hide points" : "Edit points"}
           </button>
         )}
+        {canAddClassAssignment && (
+          <button
+            type="button"
+            className="grade-chart-data-toggle"
+            onClick={() => setIsClassSheetOpen(true)}
+          >
+            <Plus size={15} />
+            Add for class
+          </button>
+        )}
       </div>
       {isLoading ? (
         <p className="muted" role="status">Loading assignment grades...</p>
@@ -922,6 +937,23 @@ function AssignmentGradesTile({
           )}
           </section>
         </div>
+      )}
+      {isClassSheetOpen && (
+        <ClassAssignmentSheet
+          classmates={classmates}
+          onClose={() => setIsClassSheetOpen(false)}
+          onAssignmentsCreated={(createdAssignments) => {
+            const studentAssignments = createdAssignments.filter(
+              (created) => String(created.studentId) === String(studentId)
+            );
+            if (studentAssignments.length) {
+              onAssignmentsChange((current) => [
+                ...current,
+                ...studentAssignments.map((created) => created.assignment),
+              ]);
+            }
+          }}
+        />
       )}
     </div>
   );

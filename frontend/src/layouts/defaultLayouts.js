@@ -26,7 +26,8 @@ export const DEFAULT_DASHBOARD_LAYOUT = {
   },
 };
 
-//used for every student profile page a user hasn't arranged yet.
+//starting layout for student profile pages. Once a user arranges any student
+//profile, that one layout is saved and used for every student.
 export const DEFAULT_STUDENT_LAYOUT = {
   order: [
     "profileIdentity",

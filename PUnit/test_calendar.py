@@ -1,3 +1,5 @@
+from datetime import date, datetime, timedelta
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -132,7 +134,7 @@ def test_calendar_availability_returns_busy_times_for_all_school_invitees(
     monkeypatch.setattr(
         calendar,
         "fetch_calendar_invitees",
-        lambda _school_id: {
+        lambda _school_id, **_kwargs: {
             "users": [
                 {"public_id": invitee_id},
                 {"public_id": second_invitee_id},
@@ -150,6 +152,7 @@ def test_calendar_availability_returns_busy_times_for_all_school_invitees(
         attendee_student_id=None,
         attendee_user_ids=None,
         attendee_student_ids=None,
+        allowed_student_ids=None,
     ):
         requested.update(
             school_id=school_id,
@@ -160,17 +163,18 @@ def test_calendar_availability_returns_busy_times_for_all_school_invitees(
             attendee_student_id=attendee_student_id,
             attendee_user_ids=attendee_user_ids,
             attendee_student_ids=attendee_student_ids,
+            allowed_student_ids=allowed_student_ids,
         )
         return [
             {
                 "id": 1,
                 "title": "Private event",
                 "organizer": invitee_id,
+                "regarding_student": 42,
                 "starts_at": "2026-11-09T09:00:00-06:00",
                 "ends_at": "2026-11-09T09:30:00-06:00",
                 "participants": [
                     {"user_id": second_invitee_id, "student_id": None},
-                    {"user_id": None, "student_id": 42},
                 ],
             }
         ]
@@ -223,7 +227,7 @@ def test_calendar_availability_rejects_non_school_invitee(client, monkeypatch):
     monkeypatch.setattr(
         calendar,
         "fetch_calendar_invitees",
-        lambda _school_id: {"users": [], "students": []},
+        lambda _school_id, **_kwargs: {"users": [], "students": []},
     )
     monkeypatch.setattr(
         calendar,
@@ -946,6 +950,16 @@ def test_fetch_calendar_events_resolves_school_participants(monkeypatch):
                 "starts_at": "2026-11-04T12:00:00-06:00",
                 "ends_at": "2026-11-04T12:30:00-06:00",
             },
+            {
+                "id": 13,
+                "public_id": "student-session",
+                "school": 7,
+                "event_type": "intervention_session",
+                "organizer": "user-456",
+                "regarding_student": 44,
+                "starts_at": "2026-11-04T13:00:00-06:00",
+                "ends_at": "2026-11-04T13:30:00-06:00",
+            },
         ],
         "event_participants": [
             {"event_id": 9, "user_id": "user-456", "student_id": None, "attendance": "yes"},
@@ -963,6 +977,7 @@ def test_fetch_calendar_events_resolves_school_participants(monkeypatch):
         ],
         "students": [
             {"id": 42, "first_name": "Sam", "last_name": "Student", "school": 7},
+            {"id": 44, "first_name": "Jordan", "last_name": "Student", "school": 7},
             {"id": 43, "first_name": "Other", "last_name": "Student", "school": 8},
         ],
     }
@@ -1031,9 +1046,59 @@ def test_fetch_calendar_events_resolves_school_participants(monkeypatch):
                 ]
             return type("Response", (), {"data": rows})()
 
+    rpc_calls = []
+
+    def calendar_event_candidates(args):
+        #mirrors public.calendar_event_candidates in
+        #backend/database/migrations/2026-12-04_calendar_query_scaling.sql
+        range_start = datetime.fromisoformat(args["p_range_start"])
+        range_end = datetime.fromisoformat(args["p_range_end"])
+        user_ids = set(args["p_user_ids"] or [])
+        student_ids = set(args["p_student_ids"] or [])
+        group_ids = args["p_group_ids"]
+        recurrences = {row["id"]: row for row in tables["event_recurrence"]}
+        rows = []
+        for event in tables["calendar_events"]:
+            if event["school"] != args["p_school"]:
+                continue
+            if datetime.fromisoformat(event["starts_at"]) >= range_end:
+                continue
+            if event.get("recurrence_id") is None:
+                if datetime.fromisoformat(event["ends_at"]) <= range_start:
+                    continue
+            else:
+                ends_on = (recurrences.get(event["recurrence_id"]) or {}).get("ends_on")
+                if ends_on and date.fromisoformat(ends_on) < (
+                    range_start - timedelta(days=1)
+                ).date():
+                    continue
+            if group_ids is not None:
+                if event.get("session_group_id") not in group_ids:
+                    continue
+            elif not (
+                event.get("organizer") in user_ids
+                or event.get("regarding_student") in student_ids
+                or any(
+                    row["event_id"] == event["id"]
+                    and (row["user_id"] in user_ids or row["student_id"] in student_ids)
+                    for row in tables["event_participants"]
+                )
+            ):
+                continue
+            rows.append(event)
+        return sorted(rows, key=lambda row: row["starts_at"])
+
     class FakeSupabase:
         def table(self, table_name):
             return Query(table_name)
+
+        def rpc(self, fn, args):
+            assert fn == "calendar_event_candidates"
+            rpc_calls.append(args)
+            data = calendar_event_candidates(args)
+            return type(
+                "Rpc", (), {"execute": lambda _self: type("Response", (), {"data": data})()}
+            )()
 
     monkeypatch.setattr(supabase_client, "supabase", FakeSupabase())
 
@@ -1077,6 +1142,15 @@ def test_fetch_calendar_events_resolves_school_participants(monkeypatch):
     }
     assert result[0]["series_starts_at"] == "2026-11-04T09:00:00-06:00"
     assert result[0]["series_ends_at"] == "2026-11-04T09:30:00-06:00"
+    student_sessions = supabase_client.fetch_calendar_events(
+        7,
+        "2026-11-02T00:00:00-06:00",
+        "2026-11-09T00:00:00-06:00",
+        "user-123",
+        attendee_student_ids={44},
+    )
+    assert [event["id"] for event in student_sessions] == [13]
+    assert student_sessions[0]["regarding_student"] == 44
     next_occurrences = supabase_client.fetch_calendar_events(
         7,
         "2026-11-09T00:00:00-06:00",
@@ -1095,7 +1169,6 @@ def test_fetch_calendar_events_resolves_school_participants(monkeypatch):
         session_group_ids={3},
     )
     assert [event["id"] for event in group_sessions] == [9, 11]
-
 
 @pytest.mark.parametrize("method", ["put", "delete"])
 @pytest.mark.parametrize("occurrence_at", [None, "2026-11-11T09:00:00", "not-a-date"])
@@ -1179,3 +1252,39 @@ def test_occurrence_actions_reject_date_outside_series(client, monkeypatch):
 
     assert response.status_code == 422
     assert "not an occurrence" in response.json()["detail"]
+
+
+def test_select_in_chunks_splits_long_id_lists():
+    seen = []
+
+    class Query:
+        def in_(self, field, values):
+            seen.append((field, list(values)))
+            return self
+
+        def execute(self):
+            return type("Response", (), {"data": [{"id": value} for value in seen[-1][1]]})()
+
+    rows = supabase_client._select_in_chunks(lambda: Query(), "id", range(5), chunk_size=2)
+
+    assert [chunk for _field, chunk in seen] == [[0, 1], [2, 3], [4]]
+    assert [row["id"] for row in rows] == [0, 1, 2, 3, 4]
+    assert supabase_client._select_in_chunks(lambda: Query(), "id", []) == []
+
+
+def test_calendar_events_rejects_ranges_longer_than_the_cap(client, monkeypatch):
+    monkeypatch.setattr(
+        calendar,
+        "fetch_calendar_events",
+        lambda *_args, **_kwargs: pytest.fail("range should be rejected first"),
+    )
+    response = client.get(
+        "/calendar-events",
+        params={
+            "starts_at": "2026-01-01T00:00:00-06:00",
+            "ends_at": "2026-12-31T00:00:00-06:00",
+        },
+    )
+
+    assert response.status_code == 422
+    assert "at most 62 days" in response.json()["detail"]
