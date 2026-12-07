@@ -1,3 +1,5 @@
+from datetime import date, datetime, timedelta
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -995,9 +997,59 @@ def test_fetch_calendar_events_resolves_school_participants(monkeypatch):
                 ]
             return type("Response", (), {"data": rows})()
 
+    rpc_calls = []
+
+    def calendar_event_candidates(args):
+        #mirrors public.calendar_event_candidates in
+        #backend/database/migrations/2026-12-04_calendar_query_scaling.sql
+        range_start = datetime.fromisoformat(args["p_range_start"])
+        range_end = datetime.fromisoformat(args["p_range_end"])
+        user_ids = set(args["p_user_ids"] or [])
+        student_ids = set(args["p_student_ids"] or [])
+        group_ids = args["p_group_ids"]
+        recurrences = {row["id"]: row for row in tables["event_recurrence"]}
+        rows = []
+        for event in tables["calendar_events"]:
+            if event["school"] != args["p_school"]:
+                continue
+            if datetime.fromisoformat(event["starts_at"]) >= range_end:
+                continue
+            if event.get("recurrence_id") is None:
+                if datetime.fromisoformat(event["ends_at"]) <= range_start:
+                    continue
+            else:
+                ends_on = (recurrences.get(event["recurrence_id"]) or {}).get("ends_on")
+                if ends_on and date.fromisoformat(ends_on) < (
+                    range_start - timedelta(days=1)
+                ).date():
+                    continue
+            if group_ids is not None:
+                if event.get("session_group_id") not in group_ids:
+                    continue
+            elif not (
+                event.get("organizer") in user_ids
+                or event.get("regarding_student") in student_ids
+                or any(
+                    row["event_id"] == event["id"]
+                    and (row["user_id"] in user_ids or row["student_id"] in student_ids)
+                    for row in tables["event_participants"]
+                )
+            ):
+                continue
+            rows.append(event)
+        return sorted(rows, key=lambda row: row["starts_at"])
+
     class FakeSupabase:
         def table(self, table_name):
             return Query(table_name)
+
+        def rpc(self, fn, args):
+            assert fn == "calendar_event_candidates"
+            rpc_calls.append(args)
+            data = calendar_event_candidates(args)
+            return type(
+                "Rpc", (), {"execute": lambda _self: type("Response", (), {"data": data})()}
+            )()
 
     monkeypatch.setattr(supabase_client, "supabase", FakeSupabase())
 
@@ -1068,3 +1120,54 @@ def test_fetch_calendar_events_resolves_school_participants(monkeypatch):
         session_group_ids={3},
     )
     assert [event["id"] for event in group_sessions] == [9, 11]
+
+    #the default view only asks the database for the signed-in user's events
+    assert rpc_calls[0]["p_user_ids"] == ["user-123"]
+    assert rpc_calls[0]["p_student_ids"] == []
+    assert rpc_calls[0]["p_group_ids"] is None
+    assert rpc_calls[-1]["p_group_ids"] == [3]
+
+    #series that ended before the range are not loaded at all
+    after_series = supabase_client.fetch_calendar_events(
+        7,
+        "2027-02-01T00:00:00-06:00",
+        "2027-02-08T00:00:00-06:00",
+        "user-123",
+    )
+    assert after_series == []
+
+
+def test_select_in_chunks_splits_long_id_lists():
+    seen = []
+
+    class Query:
+        def in_(self, field, values):
+            seen.append((field, list(values)))
+            return self
+
+        def execute(self):
+            return type("Response", (), {"data": [{"id": value} for value in seen[-1][1]]})()
+
+    rows = supabase_client._select_in_chunks(lambda: Query(), "id", range(5), chunk_size=2)
+
+    assert [chunk for _field, chunk in seen] == [[0, 1], [2, 3], [4]]
+    assert [row["id"] for row in rows] == [0, 1, 2, 3, 4]
+    assert supabase_client._select_in_chunks(lambda: Query(), "id", []) == []
+
+
+def test_calendar_events_rejects_ranges_longer_than_the_cap(client, monkeypatch):
+    monkeypatch.setattr(
+        calendar,
+        "fetch_calendar_events",
+        lambda *_args, **_kwargs: pytest.fail("range should be rejected first"),
+    )
+    response = client.get(
+        "/calendar-events",
+        params={
+            "starts_at": "2026-01-01T00:00:00-06:00",
+            "ends_at": "2026-12-31T00:00:00-06:00",
+        },
+    )
+
+    assert response.status_code == 422
+    assert "at most 62 days" in response.json()["detail"]

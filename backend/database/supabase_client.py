@@ -51,7 +51,10 @@ def fetch_user_auth(user_id):
     if not response.data:
         return None
     row = response.data[0]
-    return {key: row.get(key) for key in ("id", "public_id", "role", "read_only", "school")}
+    return {
+        key: row.get(key)
+        for key in ("id", "public_id", "role", "read_only", "school", "sessions_revoked_at")
+    }
 
 #hashes a plaintext password for storage in password_hash. bcrypt generates
 #and embeds a random salt per call, so no separate salt column is needed.
@@ -1125,6 +1128,20 @@ def update_session_status(session_id: int, status: str):
 
 ######################################## CALENDAR ENDPOINTS ########################################
 
+#PostgREST sends .in_() filters in the URL, so very long ID lists can exceed
+#the URL length limit; split them into batches
+_IN_FILTER_CHUNK_SIZE = 150
+
+
+def _select_in_chunks(build_query, field: str, values, chunk_size: int = _IN_FILTER_CHUNK_SIZE):
+    values = list(values)
+    rows = []
+    for index in range(0, len(values), chunk_size):
+        response = build_query().in_(field, values[index:index + chunk_size]).execute()
+        rows.extend(response.data or [])
+    return rows
+
+
 def fetch_calendar_invitees(
     school_id: int,
     needs_interventions_only: bool = False,
@@ -1166,98 +1183,43 @@ def fetch_calendar_events(
     if session_group_ids is not None and not session_group_ids:
         return []
 
-    single_events_query = (
-        supabase.table("calendar_events")
-        .select("*")
-        .eq("school", school_id)
-        .is_("recurrence_id", "null")
-        .lt("starts_at", range_end)
-        .gt("ends_at", range_start)
-    )
-    recurring_events_query = (
-        supabase.table("calendar_events")
-        .select("*")
-        .eq("school", school_id)
-        .not_.is_("recurrence_id", "null")
-        .lt("starts_at", range_end)
-    )
-    if session_group_ids is not None:
-        single_events_query = single_events_query.in_(
-            "session_group_id", list(session_group_ids)
-        )
-        recurring_events_query = recurring_events_query.in_(
-            "session_group_id", list(session_group_ids)
-        )
-    single_events_response = single_events_query.order("starts_at").execute()
-    recurring_events_response = recurring_events_query.order("starts_at").execute()
-    requested_start = datetime.fromisoformat(range_start)
-    requested_end = datetime.fromisoformat(range_end)
-    events = [*single_events_response.data, *recurring_events_response.data]
-    if not events:
-        return []
-
-    event_ids = [event["id"] for event in events]
-    participants_response = (
-        supabase.table("event_participants")
-        .select("event_id, user_id, student_id, attendance")
-        .in_("event_id", event_ids)
-        .execute()
-    )
-    participant_rows = participants_response.data
-    target_user_ids = set(attendee_user_ids or ())
+    target_user_ids = {str(value) for value in (attendee_user_ids or ())}
     target_student_ids = set(attendee_student_ids or ())
     if attendee_user_id is not None:
         target_user_ids.add(str(attendee_user_id))
     if attendee_student_id is not None:
         target_student_ids.add(attendee_student_id)
-    if session_group_ids is None:
-        if target_user_ids or target_student_ids:
-            attending_event_ids = {
-                row["event_id"]
-                for row in participant_rows
-                if (
-                    row.get("user_id") is not None
-                    and str(row["user_id"]) in target_user_ids
-                )
-                or (
-                    row.get("student_id") is not None
-                    and row["student_id"] in target_student_ids
-                )
-            }
-            attending_event_ids.update(
-                event["id"]
-                for event in events
-                if event.get("regarding_student") in target_student_ids
-            )
-            events = [
-                event
-                for event in events
-                if (
-                    event.get("organizer") is not None
-                    and str(event["organizer"]) in target_user_ids
-                )
-                or event["id"] in attending_event_ids
-            ]
-        else:
-            attending_event_ids = {
-                row["event_id"]
-                for row in participant_rows
-                if str(row.get("user_id")) == str(user_public_id)
-            }
-            events = [
-                event
-                for event in events
-                if str(event.get("organizer")) == str(user_public_id)
-                or event["id"] in attending_event_ids
-            ]
+    if session_group_ids is None and not target_user_ids and not target_student_ids:
+        #default view: the signed-in user's own calendar
+        target_user_ids = {str(user_public_id)}
+
+    #filtering to the relevant people/groups and dropping finished recurring
+    #series happens in Postgres (see migrations/2026-12-04_calendar_query_scaling.sql)
+    #so the cost tracks the user's own calendar, not the whole school's
+    events_response = supabase.rpc("calendar_event_candidates", {
+        "p_school": school_id,
+        "p_range_start": range_start,
+        "p_range_end": range_end,
+        "p_user_ids": sorted(target_user_ids),
+        "p_student_ids": sorted(target_student_ids),
+        "p_group_ids": (
+            sorted(session_group_ids) if session_group_ids is not None else None
+        ),
+    }).execute()
+    requested_start = datetime.fromisoformat(range_start)
+    requested_end = datetime.fromisoformat(range_end)
+    events = events_response.data or []
     if not events:
         return []
 
     event_ids = [event["id"] for event in events]
-    relevant_event_ids = set(event_ids)
-    participant_rows = [
-        row for row in participant_rows if row["event_id"] in relevant_event_ids
-    ]
+    participant_rows = _select_in_chunks(
+        lambda: supabase.table("event_participants").select(
+            "event_id, user_id, student_id, attendance"
+        ),
+        "event_id",
+        event_ids,
+    )
     user_ids = list({
         str(row["user_id"])
         for row in participant_rows
@@ -1276,46 +1238,46 @@ def fetch_calendar_events(
         for event in events
         if event.get("regarding_student") is not None
     })
-    users_response = (
-        supabase.table("users")
+    user_rows = _select_in_chunks(
+        lambda: supabase.table("users")
         .select("public_id, first_name, last_name")
-        .eq("school", school_id)
-        .in_("public_id", user_ids)
-        .execute()
-    ) if user_ids else None
-    students_response = (
-        supabase.table("students")
+        .eq("school", school_id),
+        "public_id",
+        user_ids,
+    )
+    student_rows = _select_in_chunks(
+        lambda: supabase.table("students")
         .select("id, first_name, last_name")
-        .eq("school", school_id)
-        .in_("id", student_ids)
-        .execute()
-    ) if student_ids else None
+        .eq("school", school_id),
+        "id",
+        student_ids,
+    )
     user_names = {
         str(user["public_id"]): " ".join(
             part for part in (user.get("first_name"), user.get("last_name")) if part
         )
-        for user in (users_response.data if users_response else [])
+        for user in user_rows
     }
     student_names = {
         student["id"]: " ".join(
             part for part in (student.get("first_name"), student.get("last_name")) if part
         )
-        for student in (students_response.data if students_response else [])
+        for student in student_rows
     }
     recurrence_ids = list({
         event["recurrence_id"]
         for event in events
         if event.get("recurrence_id") is not None
     })
-    recurrences_response = (
-        supabase.table("event_recurrence")
-        .select("id, weekdays, every_n_weeks, ends_on")
-        .in_("id", recurrence_ids)
-        .execute()
-    ) if recurrence_ids else None
     recurrences = {
         recurrence["id"]: recurrence
-        for recurrence in (recurrences_response.data if recurrences_response else [])
+        for recurrence in _select_in_chunks(
+            lambda: supabase.table("event_recurrence").select(
+                "id, weekdays, every_n_weeks, ends_on"
+            ),
+            "id",
+            recurrence_ids,
+        )
     }
 
     participants_by_event = {}
