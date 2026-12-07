@@ -130,7 +130,6 @@ function AccountNotesCard({ userId }) {
               // Personal notes use a null student_id; student notes use the selected ID.
               student_id:
                 noteStudentId === "personal" ? null : Number(noteStudentId),
-              created_by: userId,
               text,
               is_private: isNotePrivate,
             }),
@@ -286,7 +285,7 @@ function AccountNotesCard({ userId }) {
           )}
           <div className="notes-actions">
             <button
-              className="primary-button"
+              className="theme-save-button"
               type="submit"
               disabled={isSavingNote}
             >

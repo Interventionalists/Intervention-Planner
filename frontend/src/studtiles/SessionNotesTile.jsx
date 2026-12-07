@@ -115,7 +115,6 @@ export default function SessionNotesTile({ studentId, userId, sessions = [] }) {
         body: JSON.stringify({
           student_id: studentId,
           session_id: Number(selectedSessionId),
-          created_by: userId,
           text: trimmedText,
           is_private: false,
         }),

@@ -61,7 +61,6 @@ function StudentNotes({ studentId, userId, variant = "profile" }) {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               student_id: studentId,
-              created_by: userId,
               text: draftNote.trim(),
               is_private: isPrivate,
             }),

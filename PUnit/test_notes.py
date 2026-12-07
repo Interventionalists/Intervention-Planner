@@ -41,6 +41,7 @@ def test_create_note(client, monkeypatch):
             "school": 1,
             "teacher": None,
             "interventionist": "user-123",
+            "needs_interventions": True,
         }
 
     # Sets up a fake note creation call, without using the actual database
@@ -87,6 +88,40 @@ def test_create_note(client, monkeypatch):
     }
     assert response.json()["note"]["id"] == 7
     assert response.json()["note"]["privateNote"] is True
+
+
+def test_admin_cannot_impersonate_note_author(client, monkeypatch):
+    client.app.dependency_overrides[notes.get_current_user] = lambda: {
+        "id": 2,
+        "public_id": "admin-456",
+        "role": "admin",
+        "school": 1,
+    }
+    saved = {}
+    monkeypatch.setattr(
+        security,
+        "fetch_student_ownership",
+        lambda _student_id: {"school": 1},
+    )
+
+    def fake_create_note(student_id, created_by, text, is_private=False, session_id=None):
+        saved["created_by"] = created_by
+        return {"student_id": student_id, "created_by": created_by, "text": text}
+
+    monkeypatch.setattr(notes, "create_note", fake_create_note)
+
+    response = client.post(
+        "/notes-create",
+        json={
+            "student_id": 42,
+            "created_by": "user-123",
+            "text": "Admin-created note",
+        },
+    )
+
+    assert response.status_code == 200
+    assert saved["created_by"] == "admin-456"
+    assert response.json()["note"]["created_by"] == "admin-456"
 
 
 def test_create_session_note(client, monkeypatch):
