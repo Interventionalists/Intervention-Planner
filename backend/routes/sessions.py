@@ -180,23 +180,41 @@ def edit_session_status(
         if not session:
             raise HTTPException(status_code=404, detail="Session not found")
         require_student_access(user, session["student_id"])
-        if payload.status == "cancelled":
-            calendar_event = fetch_calendar_event_by_id(session_id)
-            if calendar_event and calendar_event.get("recurrence_id") is not None:
-                recurrence = fetch_calendar_recurrence(calendar_event["recurrence_id"])
-                if recurrence:
-                    starts_at = datetime.fromisoformat(calendar_event["starts_at"])
-                    end_date = datetime.now(starts_at.tzinfo).date() - timedelta(days=1)
-                    ended_recurrence = update_calendar_recurrence(
-                        recurrence["id"],
-                        {"ends_on": end_date.isoformat()},
-                    )
-                    if not ended_recurrence:
-                        raise HTTPException(
-                            status_code=500,
-                            detail="Could not end the recurring session series.",
-                        )
         updated_session = update_session_status(str(session_id), payload.status)
+        if not updated_session:
+            raise HTTPException(status_code=404, detail="Session not found")
+
+        if payload.status == "cancelled":
+            try:
+                calendar_event = fetch_calendar_event_by_id(session_id)
+                if calendar_event:
+                    if calendar_event.get("recurrence_id") is not None:
+                        recurrence = fetch_calendar_recurrence(calendar_event["recurrence_id"])
+                        if recurrence:
+                            starts_at = datetime.fromisoformat(calendar_event["starts_at"])
+                            end_date = datetime.now(starts_at.tzinfo).date() - timedelta(days=1)
+                            ended_recurrence = update_calendar_recurrence(
+                                recurrence["id"],
+                                {"ends_on": end_date.isoformat()},
+                            )
+                            if not ended_recurrence:
+                                raise RuntimeError("Could not end the recurring session series.")
+
+                    organizer_id = None if user["role"] == "admin" else user["public_id"]
+                    public_id = calendar_event.get("public_id")
+                    school_id = calendar_event.get("school")
+                    if public_id is not None and school_id is not None:
+                        deleted_event = delete_calendar_event(
+                            public_id,
+                            school_id,
+                            organizer_id,
+                        )
+                        if not deleted_event:
+                            raise RuntimeError("Could not remove the cancelled session from the calendar.")
+            except Exception:
+                rollback_status = session.get("status") or "planned"
+                update_session_status(str(session_id), rollback_status)
+                raise
     except HTTPException:
         raise
     except Exception as error:
