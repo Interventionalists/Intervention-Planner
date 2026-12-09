@@ -2516,6 +2516,14 @@ nav { display: grid; gap: 6px; }
   font-weight: 600;
 }
 
+.account-note-form .note-privacy-option {
+  display: inline-flex;
+  justify-self: start;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+}
+
 .account-note-form textarea {
   width: 100%;
   resize: vertical;

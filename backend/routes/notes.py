@@ -47,7 +47,6 @@ def _visible_notes(notes: list[dict], user: dict) -> list[dict]:
 class NoteCreate(BaseModel):
     student_id: int | None
     session_id: int | None = None
-    created_by: str
     text: str
     is_private: bool = False
 
@@ -113,8 +112,6 @@ def update_note_text(note_id: str, new_text: str, user: dict = Depends(get_curre
 
 @router.post("/notes-create")
 def add_note(payload: NoteCreate, user: dict = Depends(get_current_user)):
-    require_self_or_admin(user, payload.created_by)
-
     if payload.session_id is not None:
         session = fetch_session(str(payload.session_id))
         if not session:
@@ -129,7 +126,7 @@ def add_note(payload: NoteCreate, user: dict = Depends(get_current_user)):
     try:
         note = create_note(
             payload.student_id,
-            payload.created_by,
+            user["public_id"],
             payload.text,
             payload.is_private,
             payload.session_id,
