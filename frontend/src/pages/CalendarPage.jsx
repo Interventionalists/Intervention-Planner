@@ -850,6 +850,8 @@ function CalendarPage({
           every_n_weeks: Number(meetingForm.repeatEveryWeeks),
           ends_on: meetingForm.endsOn,
         };
+      } else if (editingEvent?.recurrence && editScope !== "occurrence") {
+        payload.recurrence = null;
       }
 
       const requestUrl = editingEvent

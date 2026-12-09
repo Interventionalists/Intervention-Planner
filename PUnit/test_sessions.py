@@ -1,4 +1,5 @@
 from datetime import date
+import pytest
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -161,6 +162,7 @@ def test_cancelling_recurring_session_ends_calendar_series(monkeypatch):
         "update_session_status",
         lambda session_id, status: {"id": session_id, "status": status},
     )
+    monkeypatch.setattr(sessions, "delete_calendar_event", lambda *_args: True)
 
     response = client.patch("/sessions-updateStatus/981", json={"status": "cancelled"})
 
@@ -248,3 +250,122 @@ def test_update_planned_session_updates_calendar_and_details(monkeypatch):
             "scheduled_at": "2026-11-10T16:00:00+00:00",
         },
     )
+
+
+def test_stop_planned_session_recurrence_keeps_session_planned(monkeypatch):
+    app = FastAPI()
+    app.include_router(sessions.router)
+    user = {"id": 1, "public_id": "user-123", "role": "interventionist"}
+    app.dependency_overrides[sessions.get_current_user] = lambda: user
+    client = TestClient(app)
+    updated = {}
+    calendar_event = {
+        "id": 981,
+        "public_id": "event-public-id",
+        "school": 7,
+        "organizer": "user-123",
+        "recurrence_id": 17,
+        "series_id": "series-123",
+    }
+
+    monkeypatch.setattr(sessions, "fetch_session", lambda _id: {
+        "id": 981,
+        "student_id": 42,
+        "status": "planned",
+        "created_by": "user-123",
+    })
+    monkeypatch.setattr(sessions, "require_student_access", lambda *_args: None)
+    monkeypatch.setattr(sessions, "fetch_calendar_event_by_id", lambda _id: calendar_event)
+    monkeypatch.setattr(
+        sessions,
+        "update_calendar_event",
+        lambda _public_id, _school_id, changes, _organizer_id: updated.update(event=changes)
+        or {**calendar_event, **changes},
+    )
+    monkeypatch.setattr(
+        sessions,
+        "delete_calendar_recurrence",
+        lambda recurrence_id: updated.update(deleted_recurrence_id=recurrence_id),
+    )
+
+    response = client.patch("/sessions-stopRecurrence/981")
+
+    assert response.status_code == 200
+    assert updated["event"]["recurrence_id"] is None
+    assert updated["event"]["series_id"] is None
+    assert updated["deleted_recurrence_id"] == 17
+    assert response.json()["session"]["status"] == "planned"
+    assert response.json()["session"]["recurrence"] is None
+
+
+def test_cancelling_one_time_session_removes_calendar_event(monkeypatch):
+    app = FastAPI()
+    app.include_router(sessions.router)
+    user = {"id": 1, "public_id": "user-123", "role": "interventionist"}
+    app.dependency_overrides[sessions.get_current_user] = lambda: user
+    client = TestClient(app)
+    deleted = {}
+
+    monkeypatch.setattr(sessions, "fetch_session", lambda _id: {
+        "id": 982,
+        "student_id": 42,
+        "status": "planned",
+    })
+    monkeypatch.setattr(sessions, "require_student_access", lambda *_args: None)
+    monkeypatch.setattr(sessions, "fetch_calendar_event_by_id", lambda _id: {
+        "id": 982,
+        "public_id": "event-982",
+        "school": 7,
+        "organizer": "user-123",
+        "recurrence_id": None,
+    })
+    monkeypatch.setattr(
+        sessions,
+        "update_session_status",
+        lambda session_id, status: {"id": session_id, "student_id": 42, "status": status},
+    )
+
+    def fake_delete(public_id, school_id, organizer_id):
+        deleted.update(public_id=public_id, school_id=school_id, organizer_id=organizer_id)
+        return True
+
+    monkeypatch.setattr(sessions, "delete_calendar_event", fake_delete)
+
+    response = client.patch("/sessions-updateStatus/982", json={"status": "cancelled"})
+
+    assert response.status_code == 200
+    assert deleted == {
+        "public_id": "event-982",
+        "school_id": 7,
+        "organizer_id": "user-123",
+    }
+
+
+def test_completing_session_keeps_calendar_event(monkeypatch):
+    app = FastAPI()
+    app.include_router(sessions.router)
+    user = {"id": 1, "public_id": "user-123", "role": "interventionist"}
+    app.dependency_overrides[sessions.get_current_user] = lambda: user
+    client = TestClient(app)
+
+    monkeypatch.setattr(sessions, "fetch_session", lambda _id: {
+        "id": 983,
+        "student_id": 42,
+        "status": "planned",
+    })
+    monkeypatch.setattr(sessions, "require_student_access", lambda *_args: None)
+    monkeypatch.setattr(
+        sessions,
+        "update_session_status",
+        lambda session_id, status: {"id": session_id, "student_id": 42, "status": status},
+    )
+    monkeypatch.setattr(
+        sessions,
+        "fetch_calendar_event_by_id",
+        lambda *_args: pytest.fail("Completion should not change the calendar event."),
+    )
+
+    response = client.patch("/sessions-updateStatus/983", json={"status": "completed"})
+
+    assert response.status_code == 200
+    assert response.json()["session"]["status"] == "completed"

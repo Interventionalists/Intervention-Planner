@@ -99,6 +99,19 @@ def _validate_timezone(value: datetime) -> datetime:
     return value
 
 
+def _validate_occurrence_timestamp(value: datetime | None, missing_detail: str) -> datetime:
+    if value is None:
+        raise HTTPException(status_code=422, detail=missing_detail)
+    try:
+        _validate_timezone(value)
+    except (TypeError, ValueError) as error:
+        raise HTTPException(
+            status_code=422,
+            detail="Occurrence date must include a valid timezone.",
+        ) from error
+    return value
+
+
 @router.get("/calendar-events")
 def get_calendar_events(
     starts_at: datetime = Query(),
@@ -594,8 +607,30 @@ def _event_duration(event: dict) -> tuple[datetime, datetime, datetime]:
 
 
 def _occurrence_date(event: dict, recurrence: dict, occurrence_at: datetime) -> date:
-    starts_at = datetime.fromisoformat(event["starts_at"])
-    occurrence_local = occurrence_at.astimezone(starts_at.tzinfo)
+    try:
+        starts_at = datetime.fromisoformat(event["starts_at"])
+        ends_on = date.fromisoformat(recurrence["ends_on"]) if recurrence.get("ends_on") else None
+    except (TypeError, ValueError) as error:
+        raise HTTPException(
+            status_code=422,
+            detail="Meeting occurrence dates contain invalid stored date data.",
+        ) from error
+    if starts_at.tzinfo is None or starts_at.utcoffset() is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Meeting start date must include a valid timezone.",
+        )
+    _validate_occurrence_timestamp(
+        occurrence_at,
+        "Choose the occurrence to edit or delete.",
+    )
+    try:
+        occurrence_local = occurrence_at.astimezone(starts_at.tzinfo)
+    except (TypeError, ValueError) as error:
+        raise HTTPException(
+            status_code=422,
+            detail="Occurrence date must be a valid date with a timezone.",
+        ) from error
     occurrence_date = occurrence_local.date()
     first_week = starts_at.date() - timedelta(days=starts_at.weekday())
     week_number = (occurrence_date - first_week).days // 7
@@ -977,8 +1012,6 @@ def edit_calendar_event(
         raise HTTPException(status_code=400, detail="No fields to update.")
     try:
         event = _get_writable_event(event_id, user)
-        if occurrence_at is not None:
-            _validate_timezone(occurrence_at)
         recurrence = (
             fetch_calendar_recurrence(event["recurrence_id"])
             if event.get("recurrence_id") is not None
@@ -988,11 +1021,10 @@ def edit_calendar_event(
             raise HTTPException(status_code=500, detail="Meeting recurrence was not found.")
 
         if recurrence is not None and scope != "series":
-            if occurrence_at is None:
-                raise HTTPException(
-                    status_code=422,
-                    detail="Choose the occurrence to edit.",
-                )
+            occurrence_at = _validate_occurrence_timestamp(
+                occurrence_at,
+                "Choose the occurrence to edit.",
+            )
             target_date = _occurrence_date(event, recurrence, occurrence_at)
             source_participants = fetch_calendar_event_participants(event["id"])
             _validate_regarding_student(
@@ -1115,6 +1147,25 @@ def edit_calendar_event(
         if recurrence_requested:
             if recurrence_value is None:
                 updates.update(recurrence_id=None, series_id=None)
+                if event.get("recurrence_id") is not None:
+                    organizer_id = None if user["role"] == "admin" else user["public_id"]
+                    series_events = fetch_calendar_events_for_series(
+                        event.get("series_id"),
+                        event.get("recurrence_id"),
+                        event["school"],
+                        event["organizer"] if user["role"] != "admin" else None,
+                    )
+                    for series_event in series_events:
+                        if series_event["public_id"] == str(event_id):
+                            continue
+                        detached_event = update_calendar_event(
+                            series_event["public_id"],
+                            series_event["school"],
+                            {"recurrence_id": None, "series_id": None},
+                            organizer_id,
+                        )
+                        if detached_event is None:
+                            raise RuntimeError("Unable to detach a meeting from the series.")
             else:
                 recurrence_data = recurrence_value.model_dump(mode="json")
                 if starts_at.weekday() not in recurrence_data["weekdays"]:
@@ -1187,7 +1238,10 @@ def remove_calendar_event(
                     status_code=422,
                     detail="Choose the occurrence to delete.",
                 )
-            _validate_timezone(occurrence_at)
+            occurrence_at = _validate_occurrence_timestamp(
+                occurrence_at,
+                "Choose the occurrence to delete.",
+            )
             target_date = _occurrence_date(event, recurrence, occurrence_at)
             participants = fetch_calendar_event_participants(event["id"])
             _split_series_before(
