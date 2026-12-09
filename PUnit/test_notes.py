@@ -41,6 +41,7 @@ def test_create_note(client, monkeypatch):
             "school": 1,
             "teacher": None,
             "interventionist": "user-123",
+            "needs_interventions": True,
         }
 
     # Sets up a fake note creation call, without using the actual database
@@ -132,3 +133,60 @@ def test_create_session_note(client, monkeypatch):
     assert response.status_code == 200
     assert saved["session_id"] == 99
     assert response.json()["note"]["session_id"] == 99
+
+
+def test_edit_note_uses_request_body(client, monkeypatch):
+    saved = {}
+
+    monkeypatch.setattr(
+        notes,
+        "fetch_note_for_author",
+        lambda note_id, user_id: {
+            "id": note_id,
+            "created_by": user_id,
+            "student_id": 42,
+        },
+    )
+    monkeypatch.setattr(notes, "require_student_access", lambda *_args, **_kwargs: None)
+
+    def fake_edit_text(note_id, new_text, user_id):
+        saved.update(note_id=note_id, new_text=new_text, user_id=user_id)
+        return {"id": note_id, "text": new_text}
+
+    monkeypatch.setattr(notes, "edit_text", fake_edit_text)
+
+    response = client.put(
+        "/notes-editText",
+        json={"note_id": "7", "new_text": "Sensitive updated note"},
+    )
+
+    assert response.status_code == 200
+    assert saved == {
+        "note_id": "7",
+        "new_text": "Sensitive updated note",
+        "user_id": "user-123",
+    }
+
+
+def test_delete_note_uses_request_body(client, monkeypatch):
+    monkeypatch.setattr(notes, "require_self_or_admin", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        notes,
+        "fetch_note_for_author",
+        lambda note_id, user_id: {
+            "id": note_id,
+            "created_by": user_id,
+            "student_id": 42,
+        },
+    )
+    monkeypatch.setattr(notes, "require_student_access", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(notes, "delete_note", lambda note_id, user_id: True)
+
+    response = client.request(
+        "DELETE",
+        "/notes-delete",
+        json={"note_id": "7", "user_id": "user-123"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"deleted": True}

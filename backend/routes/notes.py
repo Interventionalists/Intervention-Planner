@@ -51,6 +51,16 @@ class NoteCreate(BaseModel):
     text: str
     is_private: bool = False
 
+
+class NoteUpdate(BaseModel):
+    note_id: str
+    new_text: str
+
+
+class NoteDelete(BaseModel):
+    note_id: str
+    user_id: str
+
 ################################ FETCH ENDPOINTS ######################################
 
 @router.get("/notes-userFetch/{public_id}")
@@ -90,9 +100,9 @@ def get_notes_for_session(session_id: int, user_id: str, user: dict = Depends(ge
 
 
 @router.put("/notes-editText")
-def update_note_text(note_id: str, new_text: str, user: dict = Depends(get_current_user)):
+def update_note_text(payload: NoteUpdate, user: dict = Depends(get_current_user)):
     try:
-        note = fetch_note_for_author(note_id, user["public_id"])
+        note = fetch_note_for_author(payload.note_id, user["public_id"])
         if note is None:
             raise HTTPException(
                 status_code=404,
@@ -101,7 +111,7 @@ def update_note_text(note_id: str, new_text: str, user: dict = Depends(get_curre
         if note.get("student_id") is not None:
             require_student_access(user, note["student_id"])
         #scoped to the caller, so a note can only be edited by its author
-        updated_note = edit_text(note_id, new_text, user["public_id"])
+        updated_note = edit_text(payload.note_id, payload.new_text, user["public_id"])
     except HTTPException:
         raise
     except Exception as e:
@@ -142,10 +152,10 @@ def add_note(payload: NoteCreate, user: dict = Depends(get_current_user)):
 
 
 @router.delete("/notes-delete")
-def remove_note(note_id: str, user_id: str, user: dict = Depends(get_current_user)):
-    require_self_or_admin(user, user_id)
+def remove_note(payload: NoteDelete, user: dict = Depends(get_current_user)):
+    require_self_or_admin(user, payload.user_id)
     try:
-        note = fetch_note_for_author(note_id, user_id)
+        note = fetch_note_for_author(payload.note_id, payload.user_id)
         if note is None:
             raise HTTPException(
                 status_code=404,
@@ -153,7 +163,7 @@ def remove_note(note_id: str, user_id: str, user: dict = Depends(get_current_use
             )
         if note.get("student_id") is not None:
             require_student_access(user, note["student_id"])
-        deleted = delete_note(note_id, user_id)
+        deleted = delete_note(payload.note_id, payload.user_id)
     except HTTPException:
         raise
     except Exception as e:

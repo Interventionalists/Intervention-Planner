@@ -149,13 +149,14 @@ export default function SessionNotesTile({ studentId, userId, sessions = [] }) {
 
     setIsUpdatingNote(true);
     setNoteError("");
-    const params = new URLSearchParams({
-      note_id: String(editingNoteId),
-      new_text: trimmedText,
-    });
     try {
-      const response = await apiFetch(`${API_BASE_URL}/notes-editText?${params}`, {
+      const response = await apiFetch(`${API_BASE_URL}/notes-editText`, {
         method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          note_id: String(editingNoteId),
+          new_text: trimmedText,
+        }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -183,10 +184,14 @@ export default function SessionNotesTile({ studentId, userId, sessions = [] }) {
 
     setDeletingNoteId(note.id);
     setNoteError("");
-    const params = new URLSearchParams({ note_id: String(note.id), user_id: userId });
     try {
-      const response = await apiFetch(`${API_BASE_URL}/notes-delete?${params}`, {
+      const response = await apiFetch(`${API_BASE_URL}/notes-delete`, {
         method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          note_id: String(note.id),
+          user_id: userId,
+        }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) {
