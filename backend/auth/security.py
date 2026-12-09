@@ -45,6 +45,18 @@ def create_access_token(user: dict) -> str:
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 
+#true when the token was issued before the user's sessions were revoked (e.g.
+#an admin locked the account). Tokens without an iat are treated as revoked
+#once a revocation exists, since their age can't be shown to be newer.
+def token_revoked(issued_at, sessions_revoked_at) -> bool:
+    if not sessions_revoked_at:
+        return False
+    if issued_at is None:
+        return True
+    revoked_at = datetime.fromisoformat(sessions_revoked_at)
+    return datetime.fromtimestamp(issued_at, timezone.utc) < revoked_at
+
+
 #dependency for protected routes: validates the Bearer token and returns the
 #caller's identity. Raises 401 for a missing, expired, or tampered token.
 #role, read_only and school are read from the database on every request rather
@@ -71,6 +83,8 @@ def get_current_user(
         raise HTTPException(status_code=503, detail="Unable to verify session") from error
     #a deleted account, or a token whose uid and public_id no longer match
     if account is None or str(account.get("public_id")) != str(payload["sub"]):
+        raise UNAUTHORIZED
+    if token_revoked(payload.get("iat"), account.get("sessions_revoked_at")):
         raise UNAUTHORIZED
     return {
         "id": account["id"],

@@ -1,5 +1,5 @@
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -124,14 +124,17 @@ def update_user_lock(
             detail="locked_until must include a timezone.",
         )
     _require_manageable_user(admin, user_id)
+    updates = {
+        "locked_until": locked_until.isoformat(),
+        "failed_login_attempts": failed_login_attempts,
+    }
+    #locking (not unlocking) also signs the user out everywhere: tokens issued
+    #before now are rejected by get_current_user
+    now = datetime.now(timezone.utc)
+    if locked_until > now:
+        updates["sessions_revoked_at"] = now.isoformat()
     try:
-        updated_user = update_user(
-            user_id,
-            {
-                "locked_until": locked_until.isoformat(),
-                "failed_login_attempts": failed_login_attempts,
-            },
-        )
+        updated_user = update_user(user_id, updates)
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
