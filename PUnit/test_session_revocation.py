@@ -65,6 +65,14 @@ def test_new_login_after_unlock_works(client, db):
     assert client.get("/notifications", headers=headers).status_code == 200
 
 
+def test_login_ignores_email_case_and_surrounding_spaces(client, db):
+    row(db, "users", id=1)["email"] = "T1@One.Test"
+
+    login = client.post("/login", json={"email": "  t1@ONE.TEST  ", "password": PW})
+
+    assert login.status_code == 200
+
+
 def test_token_revoked_compares_issue_time():
     now = datetime.now(timezone.utc)
     issued = int(now.timestamp())

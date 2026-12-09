@@ -49,10 +49,6 @@ function StudentNotes({ studentId, userId, variant = "profile" }) {
     setIsSaving(true);
     setSaveError("");
     const addNewNote = isAdding || editingNoteId === null;
-    const params = new URLSearchParams({
-      ...(!addNewNote ? { note_id: String(editingNoteId) } : {}),
-      ...(!addNewNote ? { new_text: draftNote.trim() } : {}),
-    });
 
     try {
       const response = addNewNote
@@ -65,8 +61,13 @@ function StudentNotes({ studentId, userId, variant = "profile" }) {
               is_private: isPrivate,
             }),
           })
-        : await apiFetch(`${API_BASE_URL}/notes-editText?${params}`, {
+        : await apiFetch(`${API_BASE_URL}/notes-editText`, {
             method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              note_id: String(editingNoteId),
+              new_text: draftNote.trim(),
+            }),
           });
 
       if (!response.ok) {
@@ -93,14 +94,15 @@ function StudentNotes({ studentId, userId, variant = "profile" }) {
 
     setDeletingNoteId(note.id);
     setSaveError("");
-    const params = new URLSearchParams({
-      note_id: String(note.id),
-      user_id: userId,
-    });
 
     try {
-      const response = await apiFetch(`${API_BASE_URL}/notes-delete?${params}`, {
+      const response = await apiFetch(`${API_BASE_URL}/notes-delete`, {
         method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          note_id: String(note.id),
+          user_id: userId,
+        }),
       });
       if (!response.ok) {
         throw new Error("Unable to delete this note.");

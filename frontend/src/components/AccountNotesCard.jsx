@@ -135,11 +135,15 @@ function AccountNotesCard({ userId }) {
             }),
           })
         : await apiFetch(
-            `${API_BASE_URL}/notes-editText?${new URLSearchParams({
-              note_id: String(editingNoteId),
-              new_text: text,
-            })}`,
-            { method: "PUT" }
+            `${API_BASE_URL}/notes-editText`,
+            {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                note_id: String(editingNoteId),
+                new_text: text,
+              }),
+            }
           );
       if (!response.ok) {
         const result = await response.json().catch(() => ({}));
@@ -167,13 +171,16 @@ function AccountNotesCard({ userId }) {
     setDeletingNoteId(note.id);
     setNoteActionError("");
     try {
-      const params = new URLSearchParams({
-        note_id: String(note.id),
-        user_id: userId,
-      });
       const response = await apiFetch(
-        `${API_BASE_URL}/notes-delete?${params}`,
-        { method: "DELETE" }
+        `${API_BASE_URL}/notes-delete`,
+        {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            note_id: String(note.id),
+            user_id: userId,
+          }),
+        }
       );
       if (!response.ok) {
         throw new Error("Unable to delete this note.");
