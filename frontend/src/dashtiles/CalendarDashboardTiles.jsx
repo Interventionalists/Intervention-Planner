@@ -88,6 +88,7 @@ function useCalendarEvents(start, end, refreshKey) {
     const params = new URLSearchParams({
       starts_at: start.toISOString(),
       ends_at: end.toISOString(),
+      time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
 
     async function loadEvents() {

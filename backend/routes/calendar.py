@@ -12,6 +12,12 @@ from pydantic import (
     model_validator,
 )
 
+from calendar_recurrence import (
+    recurrence_local_start,
+    recurrence_occurrence_end,
+    recurrence_occurrence_start,
+    validate_iana_time_zone,
+)
 from auth.security import (
     get_current_user,
     require_student_access,
@@ -99,13 +105,22 @@ def _validate_timezone(value: datetime) -> datetime:
     return value
 
 
+def _validate_recurrence_time_zone(value: str | None) -> str | None:
+    try:
+        return validate_iana_time_zone(value)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
 @router.get("/calendar-events")
 def get_calendar_events(
     starts_at: datetime = Query(),
     ends_at: datetime = Query(),
+    time_zone: str | None = Query(None),
     user: dict = Depends(get_current_user),
 ):
     try:
+        time_zone = _validate_recurrence_time_zone(time_zone)
         if (
             starts_at.tzinfo is None
             or starts_at.utcoffset() is None
@@ -137,6 +152,7 @@ def get_calendar_events(
             starts_at.isoformat(),
             ends_at.isoformat(),
             user["public_id"],
+            time_zone=time_zone,
             allowed_student_ids=(
                 fetch_student_ids_needing_interventions(school_id)
                 if user["role"] == "interventionist"
@@ -173,12 +189,14 @@ def get_calendar_invitees(user: dict = Depends(get_current_user)):
 def get_calendar_availability(
     starts_at: datetime = Query(),
     ends_at: datetime = Query(),
+    time_zone: str | None = Query(None),
     user_id: UUID | None = Query(None),
     student_id: int | None = Query(None, ge=1),
     user_ids: list[UUID] = Query(default=[]),
     student_ids: list[int] = Query(default=[]),
     user: dict = Depends(get_current_user),
 ):
+    time_zone = _validate_recurrence_time_zone(time_zone)
     target_user_ids = {str(value) for value in user_ids}
     target_student_ids = set(student_ids)
     if user_id is not None:
@@ -239,6 +257,7 @@ def get_calendar_availability(
             user["public_id"],
             attendee_user_ids=target_user_ids,
             attendee_student_ids=target_student_ids,
+            time_zone=time_zone,
             allowed_student_ids=(
                 allowed_student_ids if user["role"] == "interventionist" else None
             ),
@@ -249,6 +268,7 @@ def get_calendar_availability(
                 str(participant["user_id"])
                 for participant in event.get("participants", [])
                 if participant.get("user_id") is not None
+                and participant.get("attendance") != "declined"
             }
             if event.get("organizer") is not None:
                 event_user_ids.add(str(event["organizer"]))
@@ -409,9 +429,13 @@ class CalendarEventCreate(BaseModel):
     def validate_event_range(self):
         if self.ends_at <= self.starts_at:
             raise ValueError("Event end must be after its start.")
-        if self.recurrence and self.recurrence.ends_on < self.starts_at.date():
+        local_starts_at = self.starts_at
+        if self.recurrence and self.recurrence.ends_on < local_starts_at.date():
             raise ValueError("Recurrence end date cannot be before the event start date.")
-        if self.recurrence and self.starts_at.weekday() not in self.recurrence.weekdays:
+        if (
+            self.recurrence
+            and local_starts_at.weekday() not in self.recurrence.weekdays
+        ):
             raise ValueError("The recurrence weekdays must include the event start day.")
         if self.recurrence and self.series_id is not None:
             raise ValueError("A recurring meeting creates its own series ID.")
@@ -593,22 +617,28 @@ def _event_duration(event: dict) -> tuple[datetime, datetime, datetime]:
     return starts_at, ends_at, ends_at - starts_at
 
 
-def _occurrence_date(event: dict, recurrence: dict, occurrence_at: datetime) -> date:
+def _occurrence_date(
+    event: dict,
+    recurrence: dict,
+    occurrence_at: datetime,
+    time_zone: str | None = None,
+) -> date:
     starts_at = datetime.fromisoformat(event["starts_at"])
-    occurrence_local = occurrence_at.astimezone(starts_at.tzinfo)
+    local_starts_at = recurrence_local_start(starts_at, time_zone)
+    occurrence_local = occurrence_at.astimezone(local_starts_at.tzinfo)
     occurrence_date = occurrence_local.date()
-    first_week = starts_at.date() - timedelta(days=starts_at.weekday())
+    first_week = local_starts_at.date() - timedelta(days=local_starts_at.weekday())
     week_number = (occurrence_date - first_week).days // 7
     every_n_weeks = max(1, recurrence.get("every_n_weeks") or 1)
     ends_on = date.fromisoformat(recurrence["ends_on"]) if recurrence.get("ends_on") else None
     if (
-        occurrence_date < starts_at.date()
+        occurrence_date < local_starts_at.date()
         or (ends_on is not None and occurrence_date > ends_on)
         or occurrence_date.weekday() not in set(recurrence.get("weekdays") or [])
         or week_number < 0
         or week_number % every_n_weeks != 0
         or occurrence_local.timetz().replace(tzinfo=None)
-        != starts_at.timetz().replace(tzinfo=None)
+        != local_starts_at.timetz().replace(tzinfo=None)
     ):
         raise HTTPException(
             status_code=422,
@@ -621,7 +651,9 @@ def _next_series_occurrence(
     starts_at: datetime,
     recurrence: dict,
     after_date: date,
+    time_zone: str | None = None,
 ) -> datetime | None:
+    local_starts_at = recurrence_local_start(starts_at, time_zone)
     last_date = (
         date.fromisoformat(recurrence["ends_on"])
         if recurrence.get("ends_on")
@@ -629,7 +661,7 @@ def _next_series_occurrence(
     )
     every_n_weeks = max(1, recurrence.get("every_n_weeks") or 1)
     weekdays = set(recurrence.get("weekdays") or [])
-    first_week = starts_at.date() - timedelta(days=starts_at.weekday())
+    first_week = local_starts_at.date() - timedelta(days=local_starts_at.weekday())
     candidate = after_date + timedelta(days=1)
     while candidate <= last_date:
         week_number = (candidate - first_week).days // 7
@@ -638,10 +670,10 @@ def _next_series_occurrence(
             and week_number >= 0
             and week_number % every_n_weeks == 0
         ):
-            return datetime.combine(
+            return recurrence_occurrence_start(
+                starts_at,
+                time_zone,
                 candidate,
-                starts_at.timetz().replace(tzinfo=None),
-                tzinfo=starts_at.tzinfo,
             )
         candidate += timedelta(days=1)
     return None
@@ -651,13 +683,15 @@ def _has_series_occurrence_before(
     starts_at: datetime,
     recurrence: dict,
     before_date: date,
+    time_zone: str | None = None,
 ) -> bool:
-    first_date = starts_at.date()
+    local_starts_at = recurrence_local_start(starts_at, time_zone)
+    first_date = local_starts_at.date()
     if first_date >= before_date:
         return False
     every_n_weeks = max(1, recurrence.get("every_n_weeks") or 1)
     weekdays = set(recurrence.get("weekdays") or [])
-    first_week = first_date - timedelta(days=starts_at.weekday())
+    first_week = first_date - timedelta(days=local_starts_at.weekday())
     candidate = first_date
     while candidate < before_date:
         week_number = (candidate - first_week).days // 7
@@ -736,11 +770,16 @@ def _split_series_before(
     occurrence_date: date,
     participant_rows: list[dict],
     keep_future: bool,
+    time_zone: str | None = None,
 ) -> None:
     starts_at, ends_at, duration = _event_duration(event)
-    has_before = _has_series_occurrence_before(starts_at, recurrence, occurrence_date)
+    has_before = _has_series_occurrence_before(
+        starts_at, recurrence, occurrence_date, time_zone
+    )
     next_occurrence = (
-        _next_series_occurrence(starts_at, recurrence, occurrence_date)
+        _next_series_occurrence(
+            starts_at, recurrence, occurrence_date, time_zone
+        )
         if keep_future
         else None
     )
@@ -753,18 +792,21 @@ def _split_series_before(
         if truncated is None:
             raise RuntimeError("Unable to keep the earlier occurrences in the series.")
         if next_occurrence is not None:
-            continuation_recurrence = create_calendar_recurrence({
+            continuation_recurrence_data = {
                 "weekdays": recurrence["weekdays"],
                 "every_n_weeks": recurrence.get("every_n_weeks") or 1,
                 "ends_on": recurrence.get("ends_on"),
-            })
+            }
+            continuation_recurrence = create_calendar_recurrence(
+                continuation_recurrence_data
+            )
             if continuation_recurrence is None:
                 raise RuntimeError("Unable to create the remaining meeting series.")
             continuation_event = create_calendar_event(_event_copy_data(
                 event,
                 {},
                 next_occurrence,
-                next_occurrence + duration,
+                recurrence_occurrence_end(next_occurrence, duration),
                 continuation_recurrence["id"],
                 event.get("series_id"),
             ))
@@ -780,7 +822,9 @@ def _split_series_before(
             event["school"],
             {
                 "starts_at": next_occurrence.isoformat(),
-                "ends_at": (next_occurrence + duration).isoformat(),
+                "ends_at": recurrence_occurrence_end(
+                    next_occurrence, duration
+                ).isoformat(),
             },
             event["organizer"],
         )
@@ -959,6 +1003,7 @@ def edit_calendar_event(
     payload: CalendarEventUpdate,
     scope: Literal["series", "future", "occurrence"] = Query("series"),
     occurrence_at: datetime | None = Query(None),
+    time_zone: str | None = Query(None),
     user: dict = Depends(get_current_user),
 ):
     updates = _event_update_values(payload)
@@ -976,6 +1021,7 @@ def edit_calendar_event(
     if not has_update:
         raise HTTPException(status_code=400, detail="No fields to update.")
     try:
+        time_zone = _validate_recurrence_time_zone(time_zone)
         event = _get_writable_event(event_id, user)
         if occurrence_at is not None:
             _validate_timezone(occurrence_at)
@@ -993,7 +1039,9 @@ def edit_calendar_event(
                     status_code=422,
                     detail="Choose the occurrence to edit.",
                 )
-            target_date = _occurrence_date(event, recurrence, occurrence_at)
+            target_date = _occurrence_date(
+                event, recurrence, occurrence_at, time_zone
+            )
             source_participants = fetch_calendar_event_participants(event["id"])
             _validate_regarding_student(
                 updates.get("regarding_student", event.get("regarding_student")),
@@ -1042,7 +1090,12 @@ def edit_calendar_event(
                     raise RuntimeError("Unable to save the edited meeting occurrence.")
                 _copy_participant_rows(occurrence_event["id"], attendee_data)
                 _split_series_before(
-                    event, recurrence, target_date, source_participants, True
+                    event,
+                    recurrence,
+                    target_date,
+                    source_participants,
+                    True,
+                    time_zone,
                 )
                 _notify_invited_users(
                     occurrence_event,
@@ -1061,7 +1114,8 @@ def edit_calendar_event(
             )
             if next_recurrence is not None:
                 recurrence_data = next_recurrence.model_dump(mode="json")
-                if starts_at.weekday() not in recurrence_data["weekdays"]:
+                local_starts_at = recurrence_local_start(starts_at, time_zone)
+                if local_starts_at.weekday() not in recurrence_data["weekdays"]:
                     raise HTTPException(
                         status_code=422,
                         detail="Include the meeting's start day in the repeat weekdays.",
@@ -1084,7 +1138,12 @@ def edit_calendar_event(
                 raise RuntimeError("Unable to save the future meeting occurrences.")
             _copy_participant_rows(future_event["id"], attendee_data)
             _split_series_before(
-                event, recurrence, target_date, source_participants, False
+                event,
+                recurrence,
+                target_date,
+                source_participants,
+                False,
+                time_zone,
             )
             _notify_invited_users(
                 future_event,
@@ -1117,7 +1176,8 @@ def edit_calendar_event(
                 updates.update(recurrence_id=None, series_id=None)
             else:
                 recurrence_data = recurrence_value.model_dump(mode="json")
-                if starts_at.weekday() not in recurrence_data["weekdays"]:
+                local_starts_at = recurrence_local_start(starts_at, time_zone)
+                if local_starts_at.weekday() not in recurrence_data["weekdays"]:
                     raise HTTPException(
                         status_code=422,
                         detail="Include the meeting's start day in the repeat weekdays.",
@@ -1168,9 +1228,11 @@ def remove_calendar_event(
     event_id: UUID,
     scope: Literal["series", "future", "occurrence"] = Query("series"),
     occurrence_at: datetime | None = Query(None),
+    time_zone: str | None = Query(None),
     user: dict = Depends(get_current_user),
 ):
     try:
+        time_zone = _validate_recurrence_time_zone(time_zone)
         event = _get_writable_event(event_id, user)
         recurrence = (
             fetch_calendar_recurrence(event["recurrence_id"])
@@ -1188,7 +1250,9 @@ def remove_calendar_event(
                     detail="Choose the occurrence to delete.",
                 )
             _validate_timezone(occurrence_at)
-            target_date = _occurrence_date(event, recurrence, occurrence_at)
+            target_date = _occurrence_date(
+                event, recurrence, occurrence_at, time_zone
+            )
             participants = fetch_calendar_event_participants(event["id"])
             _split_series_before(
                 event,
@@ -1196,6 +1260,7 @@ def remove_calendar_event(
                 target_date,
                 participants,
                 keep_future=scope == "occurrence",
+                time_zone=time_zone,
             )
     except HTTPException:
         raise

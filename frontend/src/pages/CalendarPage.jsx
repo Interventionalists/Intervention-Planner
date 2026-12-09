@@ -366,6 +366,7 @@ function CalendarPage({
     const params = new URLSearchParams({
       starts_at: rangeStart.toISOString(),
       ends_at: rangeEnd.toISOString(),
+      time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
 
     async function loadCalendarEvents() {
@@ -564,6 +565,7 @@ function CalendarPage({
     const params = new URLSearchParams({
       starts_at: availabilityDayStart.toISOString(),
       ends_at: availabilityDayEnd.toISOString(),
+      time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
     availabilityPeople.forEach((invitee) => {
       params.append(
@@ -856,6 +858,7 @@ function CalendarPage({
         ? `${API_BASE_URL}/calendar-events/${encodeURIComponent(editingEvent.public_id)}?${new URLSearchParams({
           scope: editScope,
           occurrence_at: editingEvent.starts_at,
+          time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         })}`
         : `${API_BASE_URL}/calendar-events`;
       const response = await apiFetch(requestUrl, {
@@ -896,6 +899,7 @@ function CalendarPage({
       const params = new URLSearchParams({
         scope: deleteScope,
         occurrence_at: selectedEvent.starts_at,
+        time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       });
       const response = await apiFetch(
         `${API_BASE_URL}/calendar-events/${encodeURIComponent(selectedEvent.public_id)}?${params}`,

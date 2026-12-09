@@ -1,8 +1,9 @@
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
+from calendar_recurrence import validate_iana_time_zone
 from auth.security import get_current_user
 from database.supabase_client import (
     add_students_to_group,
@@ -44,8 +45,19 @@ class GroupCreate(BaseModel):
     student_ids: list[int] | None = None
 
 
+def _validate_group_time_zone(value: str | None) -> str | None:
+    try:
+        return validate_iana_time_zone(value)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
 @router.get("/groups-fetch")
-def get_groups(user: dict = Depends(get_current_user)):
+def get_groups(
+    time_zone: str | None = Query(None),
+    user: dict = Depends(get_current_user),
+):
+    time_zone = _validate_group_time_zone(time_zone)
     try:
         school_id = fetch_user_school_by_public_id(user["public_id"])
         if school_id is None:
@@ -70,6 +82,7 @@ def get_groups(user: dict = Depends(get_current_user)):
                 user["public_id"],
                 session_group_ids=set(group_ids),
                 allowed_student_ids=eligible_student_ids,
+                time_zone=time_zone,
             )
             for session in upcoming_sessions:
                 group_id = session.get("session_group_id")
@@ -221,13 +234,14 @@ def update_group(
             )
         if user["role"] == "interventionist":
             _ensure_group_manage_access(group_id, school_id, user)
+        student_ids_to_save = payload.student_ids
         if payload.student_ids is not None:
             if len(payload.student_ids) != len(set(payload.student_ids)):
                 raise HTTPException(
                     status_code=400,
                     detail="A student can only be added to the group once.",
                 )
-            if payload.student_ids:
+            if payload.student_ids or user["role"] == "interventionist":
                 available_students = (
                     fetch_students(school_id)
                     if user["role"] == "admin"
@@ -243,16 +257,28 @@ def update_group(
                         status_code=400,
                         detail="One or more selected students are not available to you.",
                     )
+                if user["role"] == "interventionist":
+                    existing_student_ids = fetch_group_student_ids([group_id]).get(
+                        group_id, []
+                    )
+                    hidden_student_ids = [
+                        student_id
+                        for student_id in existing_student_ids
+                        if student_id not in available_student_ids
+                    ]
+                    student_ids_to_save = list(
+                        dict.fromkeys(payload.student_ids + hidden_student_ids)
+                    )
         updates = {
             "name": payload.name,
             "purpose": payload.purpose,
         }
         group = update_group_record(group_id, school_id, updates)
-        if group is not None and payload.student_ids is not None:
+        if group is not None and student_ids_to_save is not None:
             replace_group_students(
-                group_id, payload.student_ids, user["public_id"]
+                group_id, student_ids_to_save, user["public_id"]
             )
-            group["student_ids"] = payload.student_ids
+            group["student_ids"] = student_ids_to_save
     except HTTPException:
         raise
     except Exception as error:

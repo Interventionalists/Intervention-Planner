@@ -123,7 +123,11 @@ function GroupsPage({ user, onStudentSelect, onScheduleGroup }) {
     setIsLoading(true);
     setLoadError("");
 
-    apiFetch(`${API_BASE_URL}/groups-fetch`, { signal: controller.signal })
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    apiFetch(
+      `${API_BASE_URL}/groups-fetch?${new URLSearchParams({ time_zone: timeZone })}`,
+      { signal: controller.signal }
+    )
       .then(async (response) => {
         const result = await response.json().catch(() => null);
         if (!response.ok) {

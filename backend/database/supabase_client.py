@@ -8,6 +8,12 @@ import httpx
 from supabase import create_client, Client, ClientOptions
 from dotenv import load_dotenv
 
+from calendar_recurrence import (
+    recurrence_local_start,
+    recurrence_occurrence_end,
+    recurrence_occurrence_start,
+)
+
 load_dotenv()
 
 #HTTP/1.1 on purpose: supabase-py defaults to HTTP/2, and sharing one HTTP/2
@@ -1179,6 +1185,7 @@ def fetch_calendar_events(
     attendee_student_ids: set[int] | None = None,
     session_group_ids: set[int] | None = None,
     allowed_student_ids: set[int] | None = None,
+    time_zone: str | None = None,
 ):
     if session_group_ids is not None and not session_group_ids:
         return []
@@ -1311,9 +1318,11 @@ def fetch_calendar_events(
         starts_at = datetime.fromisoformat(event["starts_at"])
         ends_at = datetime.fromisoformat(event["ends_at"])
         duration = ends_at - starts_at
-        local_range_start = requested_start.astimezone(starts_at.tzinfo).date()
-        local_range_end = requested_end.astimezone(starts_at.tzinfo).date()
-        first_date = max(starts_at.date(), local_range_start)
+        recurrence = event_record["recurrence"]
+        local_starts_at = recurrence_local_start(starts_at, time_zone)
+        local_range_start = requested_start.astimezone(local_starts_at.tzinfo).date()
+        local_range_end = requested_end.astimezone(local_starts_at.tzinfo).date()
+        first_date = max(local_starts_at.date(), local_range_start)
         last_date = min(
             local_range_end,
             date.fromisoformat(recurrence["ends_on"]) + timedelta(days=1)
@@ -1322,7 +1331,7 @@ def fetch_calendar_events(
         )
         weekdays = set(recurrence.get("weekdays") or [])
         every_n_weeks = max(1, recurrence.get("every_n_weeks") or 1)
-        first_week = starts_at.date() - timedelta(days=starts_at.weekday())
+        first_week = local_starts_at.date() - timedelta(days=local_starts_at.weekday())
         occurrence_date = first_date
         while occurrence_date < last_date:
             week_number = (occurrence_date - first_week).days // 7
@@ -1331,12 +1340,12 @@ def fetch_calendar_events(
                 and week_number >= 0
                 and week_number % every_n_weeks == 0
             ):
-                occurrence_start = datetime.combine(
+                occurrence_start = recurrence_occurrence_start(
+                    starts_at,
+                    time_zone,
                     occurrence_date,
-                    starts_at.timetz().replace(tzinfo=None),
-                    tzinfo=starts_at.tzinfo,
                 )
-                occurrence_end = occurrence_start + duration
+                occurrence_end = recurrence_occurrence_end(occurrence_start, duration)
                 if occurrence_end > requested_start:
                     result.append({
                         **event_record,

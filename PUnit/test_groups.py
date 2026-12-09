@@ -44,6 +44,11 @@ def test_fetch_groups_scopes_to_school_and_includes_interventionist_name(
     )
     monkeypatch.setattr(
         groups,
+        "fetch_student_ids_needing_interventions",
+        lambda _school_id: {11, 12},
+    )
+    monkeypatch.setattr(
+        groups,
         "fetch_calendar_events",
         lambda school_id, range_start, range_end, user_public_id, **kwargs: [
             {
@@ -58,7 +63,7 @@ def test_fetch_groups_scopes_to_school_and_includes_interventionist_name(
     monkeypatch.setattr(
         groups,
         "fetch_group_students",
-        lambda student_ids, school_id: {
+        lambda student_ids, school_id, **_kwargs: {
             11: {
                 "id": 11,
                 "first_name": "Avery",
@@ -340,6 +345,9 @@ def test_edit_group_replaces_selected_students(client, monkeypatch):
         ],
     )
     monkeypatch.setattr(
+        groups, "fetch_group_student_ids", lambda group_ids: {3: [11, 13]}
+    )
+    monkeypatch.setattr(
         groups,
         "update_group_record",
         lambda group_id, school_id, updates: {
@@ -370,10 +378,56 @@ def test_edit_group_replaces_selected_students(client, monkeypatch):
     assert response.status_code == 200
     assert replaced == {
         "group_id": 3,
-        "student_ids": [12],
+        "student_ids": [12, 13],
         "added_by": "user-123",
     }
-    assert response.json()["group"]["student_ids"] == [12]
+    assert response.json()["group"]["student_ids"] == [12, 13]
+
+
+def test_edit_group_preserves_hidden_students_when_all_visible_students_are_removed(
+    client, monkeypatch
+):
+    monkeypatch.setattr(
+        groups, "fetch_user_school_by_public_id", lambda _public_id: 7
+    )
+    allow_group_management(monkeypatch)
+    monkeypatch.setattr(
+        groups,
+        "fetch_interventionist_students",
+        lambda *_args: [{"id": 11}],
+    )
+    monkeypatch.setattr(
+        groups, "fetch_group_student_ids", lambda group_ids: {3: [11, 13]}
+    )
+    monkeypatch.setattr(
+        groups,
+        "update_group_record",
+        lambda group_id, school_id, updates: {"id": group_id, **updates},
+    )
+    replaced = {}
+    monkeypatch.setattr(
+        groups,
+        "replace_group_students",
+        lambda group_id, student_ids, added_by: replaced.update(
+            group_id=group_id, student_ids=student_ids, added_by=added_by
+        ),
+    )
+
+    response = client.put(
+        "/groups-edit/3",
+        json={
+            "name": "Reading group",
+            "purpose": "Fluency practice",
+            "student_ids": [],
+        },
+    )
+
+    assert response.status_code == 200
+    assert replaced == {
+        "group_id": 3,
+        "student_ids": [13],
+        "added_by": "user-123",
+    }
 
 
 def test_edit_group_rejects_students_not_assigned_to_interventionist(
