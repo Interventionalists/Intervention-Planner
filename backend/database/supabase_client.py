@@ -33,7 +33,8 @@ PUBLIC_USER_COLUMNS = "id, public_id, first_name, last_name, email, role, school
 
 #looks up a single user by email for login verification.
 def fetch_user_by_email(email):
-    response = supabase.table("users").select("*").eq("email", email).limit(1).execute()
+    email_filter = email.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    response = supabase.table("users").select("*").ilike("email", email_filter).limit(1).execute()
     return response.data[0] if response.data else None
 
 #the authorization-relevant fields for a signed-in user, read on every request
@@ -68,7 +69,8 @@ def verify_password(password: str, password_hash: str) -> bool:
 #replaces the stored password_hash for the user with the given email.
 #expects an already-hashed value; callers should use hash_password first.
 def update_user_password(email: str, password_hash: str):
-    response = supabase.table("users").update({"password_hash": password_hash}).eq("email", email).execute()
+    email_filter = email.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    response = supabase.table("users").update({"password_hash": password_hash}).ilike("email", email_filter).execute()
     return response.data[0] if response.data else None
 
 #records a login attempt via the record_login_attempt Postgres function, which

@@ -51,6 +51,7 @@ class _Query:
         return self
 
     def eq(self, c, v):  return self._f(lambda r: str(r.get(c)) == str(v) if not isinstance(v, bool) else r.get(c) is v)
+    def ilike(self, c, v): return self._f(lambda r: str(r.get(c, "")).casefold() == str(v).casefold())
     def neq(self, c, v): return self._f(lambda r: str(r.get(c)) != str(v))
     def is_(self, c, v): return self._f(lambda r: r.get(c) is None if v in ("null", None) else r.get(c) == v)
     def in_(self, c, vs):

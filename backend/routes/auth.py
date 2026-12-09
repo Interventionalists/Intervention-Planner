@@ -97,7 +97,7 @@ def is_locked(locked_until) -> bool:
 #locked are not counted, so the lock isn't extended by repeated tries.
 def authenticate(email: str, password: str):
     try:
-        user = fetch_user_by_email(email)
+        user = fetch_user_by_email(email.strip())
     except Exception as e:
         raise HTTPException(status_code=500, detail="Unable to sign in.") from e
 
